@@ -226,6 +226,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.quality_target_fps = i <= 0 ? 0 : std::clamp(i, 20, 240);
     } else if (key == "quality_floor") {
         v.quality_floor = std::clamp(i, 0, TlgQuality::MaxLevel);   // 12 since 2026-11-23 (tlg_quality.h)
+    } else if (key == "shadow_level") {
+        v.shadow_level = std::clamp(i, 0, TlgQuality::MaxLevel);
     } else if (key == "draw_budget") {
         v.draw_budget = std::clamp(i, 10, 100);
     } else if (key == "dyn_cull") {
@@ -339,7 +341,7 @@ void Load() {
         {"TLG_MOUSE", "mouse_enabled"},           {"TLG_MOUSE_SENS", "mouse_sensitivity"},
         {"TLG_MOUSE_INVERT_Y", "mouse_invert_y"},
         {"TLG_RUMBLE", "rumble"},
-        {"TLG_DYN_CULL", "dyn_cull"},             {"TLG_DRAW_BUDGET", "draw_budget"},   {"TLG_QUALITY_FLOOR", "quality_floor"},
+        {"TLG_DYN_CULL", "dyn_cull"},             {"TLG_DRAW_BUDGET", "draw_budget"},   {"TLG_QUALITY_FLOOR", "quality_floor"}, {"TLG_SHADOW_LEVEL", "shadow_level"},
         {"TLG_QUALITY_TARGET_FPS", "quality_target_fps"}, {"TLG_ISS_TEMPORAL", "iss_temporal"},
         {"TLG_ISS_TEMPORAL_BACKEND", "iss_temporal_backend"}, {"TLG_ISS_TEMPORAL_MODE", "iss_temporal_mode"}, {"TLG_DLSS_DIR", "dlss_dll_dir"},
         {"TLG_LOD_SCALE", "lod_scale"},           {"TLG_LOD_BANDS", "lod_bands"},

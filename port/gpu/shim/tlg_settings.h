@@ -179,6 +179,9 @@ struct Values {
     std::atomic<int> draw_budget{100};
     /// Lowest dynamic quality level the game may use (0..14; 1 by default, 0 = the game's own ladder). Live.
     std::atomic<int> quality_floor{1};
+    /// Shadow detail (Android "Shadow quality"): each dynamic quality level uses the shadow cascade
+    /// setting of the level this many steps lighter (0 = the game's own, up to 12). Live.
+    std::atomic<int> shadow_level{0};
     /// Frame rate the automatic quality aims for (tlg_quality.h); 0 = off. Live.
     std::atomic<int> quality_target_fps{0};
     /// Extra texture LOD bias of the game's draws (vk_rasterizer.cpp), any game.

@@ -114,6 +114,7 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   e.put("ISS_PERFORMANCE_STATE_FILE",base+"/performance.state");
   BionicRendererSettings.environment(prefs,e);
   BionicPerformanceSettings.environment(prefs,e);
+  BionicGraphicsSettings.environment(prefs,e);
   // Xbox-style inline button icons: launch.py mounts a private redrawn copy of the language package.
   boolean xboxIcons="xbox".equals(prefs.getString("button_icons","playstation"));
   e.put("ISS_BUTTON_ICONS",xboxIcons?"xbox":"playstation");

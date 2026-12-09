@@ -61,6 +61,21 @@ void Apply() {
     for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
         Put(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE, tlg_view_lod_original[r] * scale);
     }
+    // Shadow quality: row r takes the shadow cascade field (+4) of row r + shadow_level, from the
+    // values the game shipped (read once), so the LOD distances are left alone.
+    static int32_t cascades[TLG_VIEW_LOD_ROWS];
+    static bool cascades_read = false;
+    if (!cascades_read) {
+        for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
+            std::memcpy(&cascades[r], image + TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + 4, 4);
+        }
+        cascades_read = true;
+    }
+    const unsigned shadow = unsigned(std::clamp(s.shadow_level.load(), 0, TlgQuality::MaxLevel));
+    for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
+        PutInt(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + 4,
+               cascades[std::min(r + shadow, TLG_VIEW_LOD_ROWS - 1)]);
+    }
     const int cull = s.dyn_cull;
     for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
         PutInt(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + TLG_VIEW_CULL_OFFSET,
