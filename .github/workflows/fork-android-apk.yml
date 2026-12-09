@@ -58,7 +58,13 @@ jobs:
             fi
           }
           fetch erickmendes22/iss_android "$ISS_RUN_ID" "$ISS_ARTIFACT" inputs/iss
-          fetch erickmendes22/ShadowOfTheColossus-Android-Aot "$SHADOW_RUN_ID" "$SHADOW_ARTIFACT" inputs/shadow
+          # The AOT compiler APK: the CI artifact if it still exists, else the public release
+          # (release assets do not expire). stage_ci.py checks the compiler's SHA-256 either way.
+          mkdir -p inputs/shadow
+          if ! gh run download "$SHADOW_RUN_ID" -R erickmendes22/ShadowOfTheColossus-Android-Aot -n "$SHADOW_ARTIFACT" -D inputs/shadow; then
+            echo "::warning::AOT compiler artifact unavailable; using the v0.2.0-android-aot release APK"
+            gh release download v0.2.0-android-aot -R erickmendes22/ShadowOfTheColossus-Android-Aot -p '*.apk' -D inputs/shadow
+          fi
           ls -l inputs/iss inputs/shadow
       - uses: actions/setup-java@v4
         with:
