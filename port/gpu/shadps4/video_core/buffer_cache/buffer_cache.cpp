@@ -163,6 +163,7 @@ BufferCache::~BufferCache() {
     runtime.SetBufferWriteHook(nullptr, nullptr);
     for (const auto& [allocation, mapping] : residency_mappings) {
         if (mapping.data) instance.GetDevice().unmapMemory(allocation);
+    }
     if (unified_buffer) {
         unified_buffer.reset();
         instance.GetDevice().freeMemory(unified_memory);

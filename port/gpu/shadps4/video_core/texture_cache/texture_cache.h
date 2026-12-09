@@ -504,7 +504,6 @@ private:
     std::unordered_set<ImageId> download_images;
     /// tlg: !download_images.empty(), stored under download_images_mutex. ProcessDownloadImages
     /// runs at every fence and skips both locks when nothing is queued or pending.
-    std::atomic<bool> has_download_images{false};
     u64 total_used_memory = 0;
     u64 gc_evictions = 0, gc_downloads = 0; ///< tlg: pressure report
     std::chrono::steady_clock::time_point gc_report_time{};

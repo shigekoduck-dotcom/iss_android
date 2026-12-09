@@ -280,6 +280,8 @@ void PollAndroidPerformance() {
         v.fps_limit=state.fps;v.vsync=state.vsync;v.auto_quality=state.auto_quality;
     }
 #endif
+}
+
 static std::mutex& KeyBindsLock() {
     static std::mutex lock;
     return lock;
