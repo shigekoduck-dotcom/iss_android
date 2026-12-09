@@ -135,7 +135,7 @@ jobs:
           elif [[ -n "${FORK_KEY_PASSWORD:-}" && -f "$stored" ]]; then
             cp "$stored" "$key"; pass="$FORK_KEY_PASSWORD"
             note="the fork key ($stored): installs over earlier builds"
-          elif [[ -n "${FORK_KEY_PASSWORD:-}" && "$EVENT" == push ]]; then
+          elif [[ -n "${FORK_KEY_PASSWORD:-}" && ( "$EVENT" == push || "$EVENT" == workflow_dispatch ) ]]; then
             pass="$FORK_KEY_PASSWORD"
             keytool -genkeypair -alias fork -keyalg RSA -keysize 3072 -validity 18250 -storetype PKCS12 \
               -keystore "$key" -storepass "$pass" -keypass "$pass" -dname CN=iss-android-shigeko -noprompt
