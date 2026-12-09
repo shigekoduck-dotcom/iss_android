@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#ifdef ISS_ANDROID_BIONIC
+#include "iss_session.h"
+#endif
 #include <filesystem>
 #include <xxhash.h>
 #include "video_core/amdgpu/liverpool.h"
@@ -1066,7 +1069,37 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
                 // We have a larger image created and a separate one, representing a subres of it
                 // bound as render target. In this case we need to rebind render target.
                 if (cache_image.binding.is_target) {
-                    cache_image.binding.needs_rebind = 1u;
+                    // A live color target may be the only current copy of this slice.
+                    // Materialize the parent before retiring the target, even when
+                    // enumeration encountered the subresource before the parent.
+                    const bool preserve_color = cache_image.info.type == image_info.type &&
+                        (image_info.type == AmdGpu::ImageType::Color2D ||
+                         image_info.type == AmdGpu::ImageType::Color2DArray) &&
+                        cache_image.info.pixel_format == image_info.pixel_format &&
+                        !image_info.props.is_depth && !cache_image.info.props.is_depth &&
+                        !image_info.props.is_block && !cache_image.info.props.is_block &&
+                        image_info.guest_samples == 1 && cache_image.info.guest_samples == 1 &&
+                        cache_image.info.resources.layers == 1 && cache_image.info.resources.levels == 1 &&
+                        static_cast<u32>(slice) < image_info.resources.layers;
+                    if (preserve_color) {
+                        if (!merged_image_id) {
+                            merged_image_id = slot_images.insert(instance, runtime, slot_image_views, image_info);
+                            RegisterImage(merged_image_id);
+                            TrackImage(merged_image_id);
+                        }
+                        auto& target = slot_images[cache_image_id];
+                        auto& parent = slot_images[merged_image_id];
+                        RefreshImage(parent);
+                        RefreshImage(target);
+                        runtime.CopyMip(&target, &parent, mip, slice);
+                        static std::atomic<u64> transfers{};
+                        const auto count = 1 + transfers.fetch_add(1, std::memory_order_relaxed);
+                        if ((count & (count - 1)) == 0) {
+                            LOG_INFO(Render_Vulkan, "Preserved live color target: mip={} slice={} total={}",
+                                     mip, slice, count);
+                        }
+                    }
+                    slot_images[cache_image_id].binding.needs_rebind = 1u;
                     if (merged_image_id) {
                         GetImage(merged_image_id).binding.is_target = 1u;
                     }
@@ -1104,6 +1137,15 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     // Copying that stale host image over the freshly uploaded destination resurrects old texels.
     // Refresh the source first; clean GPU-authored images take the existing no-op path.
     RefreshImage(src_image);
+    // The copied layers can contain colors that only exist on the GPU.
+    // Initialize the expanded view's guest mip hashes during its first refresh,
+    // before overwriting those layers with the authoritative GPU copy.
+    new_image.flags |= src_image.flags & ImageFlagBits::GpuModified;
+#ifdef ISS_ANDROID_BIONIC
+    IssSession::grown_images.fetch_add(1, std::memory_order_relaxed);
+    if (True(src_image.flags & ImageFlagBits::GpuModified))
+        IssSession::gpu_grown_images.fetch_add(1, std::memory_order_relaxed);
+#endif
     RefreshImage(new_image);
     runtime.CopyImage(&src_image, &new_image);
 
@@ -1868,6 +1910,28 @@ void TextureCache::GarbageCollectImages() {
     if (total_used_memory < trigger_gc_memory) {
         return;
     }
+#if defined(__ANDROID__) && defined(ISS_ANDROID_BIONIC)
+    // OnSubmit can run many times per frame. With unified memory a large buffer
+    // arena keeps heap usage above the soft threshold even after textures retire.
+    // Pace LRU scans while the heap is stable. A growing or critical heap, and
+    // explicit allocation recovery, must still be serviced immediately.
+    const auto gc_now = std::chrono::steady_clock::now();
+    const bool growing = total_used_memory > last_image_gc_usage &&
+                         total_used_memory - last_image_gc_usage >= 32_MB;
+    if (total_used_memory < critical_gc_memory && !growing && gc_now < next_image_gc) {
+        return;
+    }
+    // Do not repeatedly discard textures to reduce usage owned by other
+    // allocations. Back off only if we evicted and the heap did not shrink.
+    const bool stable_pressure = total_used_memory >= pressure_gc_memory &&
+        total_used_memory < critical_gc_memory && !growing &&
+        total_used_memory >= last_image_gc_usage;
+    image_gc_interval_ms = stable_pressure && last_image_gc_evicted
+        ? std::min(image_gc_interval_ms * 2, 250u) : 33u;
+    const auto evictions_before_scan = gc_evictions;
+    last_image_gc_usage = total_used_memory;
+    next_image_gc = gc_now + std::chrono::milliseconds(image_gc_interval_ms);
+#endif
     std::scoped_lock lock{mutex};
     bool pressured = false;
     bool aggresive = false;
@@ -1998,6 +2062,9 @@ void TextureCache::GarbageCollectImages() {
         lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
     }
     evict();
+#if defined(__ANDROID__) && defined(ISS_ANDROID_BIONIC)
+    last_image_gc_evicted = gc_evictions != evictions_before_scan;
+#endif
     // tlg: evictions under memory pressure, at most every 5 s (TLG_FRAME_STATS or not).
     if (pressured || gc_downloads != 0) {
         const auto now = std::chrono::steady_clock::now();

@@ -27,26 +27,11 @@ class HybridReadbackTest(unittest.TestCase):
         self.assertIn("BionicReadbackSettings.show(", main)
         self.assertIn("BionicReadbackSettings.show(", player)
 
-    def test_hybrid_v6_optimized_eager_backoff_is_optional(self):
+    def test_hybrid_publishes_dirty_spans_without_eager_whole_page_copies(self):
         settings = (ROOT / "android/app/src/ro/cobrabm/fexdroid/BionicRendererSettings.java").read_text()
-        dialog = (ROOT / "android/app/src/ro/cobrabm/fexdroid/BionicReadbackSettings.java").read_text()
-        core = (ROOT / "port/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp").read_text()
-        self.assertIn('env.put("TLG_ISS_EAGER_BACKOFF_63",hybrid && p.getBoolean("renderer_hybrid_eager_backoff",false) ? "1" : "0");', settings)
-        self.assertIn('static final String BACKOFF_KEY = "renderer_hybrid_eager_backoff";', dialog)
-        self.assertIn('.putBoolean(BACKOFF_KEY,optimized.isChecked())',dialog)
-        self.assertIn('.putBoolean(TARGETED_KEY,targeted.isChecked()).apply();',dialog)
-        self.assertIn('constexpr u8 EagerHybridMaxBackoff = 63;', core)
-        self.assertIn('RegionManager::HybridReadProtectionEnabled() && opt && opt[0] == \'1\'', core)
-        self.assertNotIn('FinishDeferredReadback(*rb, false);', core)
-
-    def test_hybrid_v2_staging_and_eager_are_opt_in(self):
-        settings = (ROOT / "android/app/src/ro/cobrabm/fexdroid/BionicRendererSettings.java").read_text()
-        cache = (ROOT / "port/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp").read_text()
-        self.assertIn('env.put("TLG_MAPPED_READBACK","0");',settings)
-        self.assertIn('env.put("TLG_EAGER_READBACK","1");',settings)
-        self.assertIn('env.put("TLG_MAPPED_READBACK","1");',settings)
-        self.assertIn('RegionManager::HybridReadProtectionEnabled());',cache)
-        self.assertIn('ISS hybrid V6 (V2 baseline):',cache)
+        self.assertIn('env.put("TLG_EAGER_READBACK","0");', settings)
+        self.assertNotIn('env.put("TLG_EAGER_READBACK","1");', settings)
+        self.assertIn('env.put("TLG_MAPPED_READBACK","1");', settings)
 
     def test_staged_gpu_writes_must_invalidate_old_copies(self):
         cache = (ROOT / "port/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp").read_text()
@@ -59,14 +44,15 @@ class HybridReadbackTest(unittest.TestCase):
         self.assertIn('bool buffer_write_needs_host_barrier = true;',header)
         self.assertIn('if (buffer_write_needs_host_barrier)',runtime)
 
-    def test_targeted_staging_is_opt_in_and_does_not_join_uncopied_pages(self):
+    def test_targeted_staging_is_hybrid_only_and_does_not_join_uncopied_pages(self):
         src = (ROOT / "port/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp").read_text()
         settings = (ROOT / "android/app/src/ro/cobrabm/fexdroid/BionicRendererSettings.java").read_text()
         ui = (ROOT / "android/app/src/ro/cobrabm/fexdroid/BionicReadbackSettings.java").read_text()
         self.assertIn('TLG_ISS_HYBRID_TARGETED_STAGE',src)
         self.assertIn('hybrid_staging_hot_pages.ForEachSelected(',src)
-        self.assertIn('readback->CopiesTouchPages(device_addr, device_addr + size)',src)
-        self.assertIn('renderer_hybrid_targeted_staging',settings)
+        self.assertIn('readback->CopiesTouchPages(page, page + 4096)',src)
+        self.assertIn('hybrid && p.getBoolean("renderer_hybrid_targeted_staging",true)',settings)
+        self.assertIn('preferences.getBoolean(TARGETED_KEY,true)',ui)
         self.assertIn('.putBoolean(TARGETED_KEY,targeted.isChecked()).apply();',ui)
 
     def test_precise_label_uses_hybrid_backend_without_readbacks_2(self):

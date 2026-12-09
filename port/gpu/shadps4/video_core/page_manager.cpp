@@ -7,6 +7,9 @@
 #include "../../../../src/guest_cpu.h"
 #include "../../tlggpu.h"
 #endif
+#ifdef ISS_ANDROID_BIONIC
+#include "iss_session.h"
+#endif
 #include <vector>
 #include <array>
 #include <cerrno>

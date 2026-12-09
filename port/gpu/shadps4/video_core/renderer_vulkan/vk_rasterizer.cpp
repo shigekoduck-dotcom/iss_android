@@ -13,10 +13,12 @@
 #include <cmath>
 #include <unordered_set>
 #include <xxhash.h>
+#include "video_core/buffer_cache/region_manager.h"
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "tlg_toggles.h"
 #ifdef ISS_ANDROID_BIONIC
 #include "../../../shim/iss_fsr_diagnostics.h"
+#include "iss_session.h"
 #endif
 #include "tlg_settings.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
@@ -1436,6 +1438,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const u32 first_instance = instance_offset;
     const u64 fast_bind_tick = scheduler.CurrentTick();
     const u64 fast_bind_epoch = scheduler.DescriptorStreamEpoch();
+#ifdef ISS_ANDROID_BIONIC
+    const auto* profile_ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+    const int profile_query = scheduler.BeginReadbackOp({0, vs_info.pgm_hash, profile_ps ? profile_ps->pgm_hash : 0});
+#endif
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const auto draw = [&] {
             if (is_indexed) {
@@ -1452,6 +1458,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             draw();
         }
     });
+#ifdef ISS_ANDROID_BIONIC
+    scheduler.EndReadbackOp(profile_query);
+#endif
     if (FrameCapture::Active()) {
         const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
         FrameCapture::Draw(vs_info.pgm_hash, ps ? ps->pgm_hash : 0, num_indices, num_instances);
@@ -1649,6 +1658,10 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     const u64 counts_offset = count_address != 0 ? count_offset : 0;
     const u64 fast_bind_tick = scheduler.CurrentTick();
     const u64 fast_bind_epoch = scheduler.DescriptorStreamEpoch();
+#ifdef ISS_ANDROID_BIONIC
+    const auto* profile_ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+    const int profile_query = scheduler.BeginReadbackOp({1, pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash, profile_ps ? profile_ps->pgm_hash : 0});
+#endif
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         for (const vk::Pipeline bound : {handle, square}) {
             if (!bound) {
@@ -1669,6 +1682,9 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
             }
         }
     });
+#ifdef ISS_ANDROID_BIONIC
+    scheduler.EndReadbackOp(profile_query);
+#endif
     DebugState.IncDrawCall();
 
     ResetBindings(false);
@@ -1707,11 +1723,25 @@ void Rasterizer::SubmitIfWorkPiledUp(const RenderState& next_state) {
     }();
     // Do not cut a batch immediately before the existing draw-limit submission:
     // that would add an empty second command buffer instead of parallel work.
-    if ((limit == 0 || scheduler.WorkSinceSubmit() < limit) &&
+    const auto work = scheduler.WorkSinceSubmit();
+    bool early = false;
+#ifdef ISS_ANDROID_BIONIC
+    if (limit && work < limit &&
+        IssSession::hybrid_reads.load(std::memory_order_relaxed) &&
+        scheduler.WillBeginRendering(next_state) &&
+        !Pipeline::deferred_binds.load(std::memory_order_relaxed) &&
+        !FrameRecord::IsRecording() && !FrameCapture::Active()) {
+        const auto tick = scheduler.CurrentTick();
+        scheduler.feedback_submit.NoteBoundary(tick, work);
+        early = scheduler.feedback_submit.AtBoundary(tick, work, limit,
+            [&](u64 prior) { return scheduler.IsFree(prior); });
+    }
+#endif
+    if (!early && (limit == 0 || work < limit) &&
         !FrameRecord::IsRecording() && !FrameCapture::Active()) {
         scheduler.SplitRecordingAtBoundary(next_state);
     }
-    if (limit == 0 || scheduler.WorkSinceSubmit() < limit ||
+    if ((!early && (limit == 0 || work < limit)) ||
         !scheduler.WillBeginRendering(next_state)) {
         return;
     }
@@ -1799,6 +1829,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     if (FrameCapture::Active()) {
         FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
     }
+#ifdef ISS_ANDROID_BIONIC
+    const int profile_query = scheduler.BeginReadbackOp({2, cs.pgm_hash, 0});
+#endif
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (Scheduler::FullBarriers()) {
             Scheduler::RecordFullBarrier(cmdbuf);
@@ -1809,8 +1842,11 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             Scheduler::RecordFullBarrier(cmdbuf);
         }
     });
+#ifdef ISS_ANDROID_BIONIC
+    scheduler.EndReadbackOp(profile_query);
+#endif
     DebugState.IncDispatch();
-    scheduler.CountWork();
+    scheduler.CountWork(true);
 
     // tlg diagnostics: TLG_DIAG_IMAGES=1 writes the images a dispatch read and wrote, after
     // it, while a frame capture records (TLG_CAPTURE_TRIGGER).
@@ -1881,6 +1917,9 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     const auto bind = ComputeBind(pipeline);
     const vk::Buffer args = buffer->Handle();
     const u64 args_offset = base;
+#ifdef ISS_ANDROID_BIONIC
+    const int profile_query = scheduler.BeginReadbackOp({3, pipeline->GetStage(Shader::SwStage::Compute).pgm_hash, 0});
+#endif
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (Scheduler::FullBarriers()) {
             Scheduler::RecordFullBarrier(cmdbuf);
@@ -1891,8 +1930,11 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
             Scheduler::RecordFullBarrier(cmdbuf);
         }
     });
+#ifdef ISS_ANDROID_BIONIC
+    scheduler.EndReadbackOp(profile_query);
+#endif
     DebugState.IncDispatch();
-    scheduler.CountWork();
+    scheduler.CountWork(true);
 
     ResetBindings(true);
     scheduler.KickRecording();
@@ -4298,7 +4340,18 @@ bool Rasterizer::OnWriteFault(VAddr addr, bool assume_locks, bool nowait) {
     return true;
 }
 
+// COND_EXEC is evaluated by the host command processor, including in Relaxed mode.
+// Its opcode already drains queued draws before reaching this point.
+void Rasterizer::PrepareConditionalRead(VAddr addr) {
+    if (!IsMapped(addr, sizeof(u32))) return;
+    texture_cache.ResolveReadbacks(addr, sizeof(u32), true, VideoCore::ReadbackSource::CpuRead);
+    buffer_cache.PrepareConditionalRead(addr);
+}
+
 bool Rasterizer::ReadMemory(VAddr addr, u64 size, bool assume_locks, bool lagged) {
+#ifdef ISS_ANDROID_BIONIC
+    IssSession::ReadFaultSample sample(!assume_locks);
+#endif
     // tlg: a lagged read takes the bytes already in memory (the GPU data of an earlier frame)
     // and only queues the copy for the next read: no draw pipe drain, no GPU wait.
     if (lagged && !assume_locks && IsMapped(addr, size) && buffer_cache.LaggedRead(addr, size)) {
@@ -4309,14 +4362,23 @@ bool Rasterizer::ReadMemory(VAddr addr, u64 size, bool assume_locks, bool lagged
         // Not GPU mapped memory, can skip invalidation logic entirely.
         return false;
     }
-    const bool image_readback =
-        texture_cache.ResolveReadbacks(addr, size, assume_locks, VideoCore::ReadbackSource::CpuRead);
+    const bool image_readback = [&] {
+#ifdef ISS_ANDROID_BIONIC
+        IssReadCost::Timer timer{IssReadCost::Image};
+#endif
+        return texture_cache.ResolveReadbacks(addr, size, assume_locks, VideoCore::ReadbackSource::CpuRead);
+    }();
     // tlg: without GPU-modified buffer data there is nothing to download: the guest thread no
     // longer waits for the GPU command thread to reach its request (~3 ms per fault in inFAMOUS,
     // hundreds per second). TLG_FAST_READ_FAULT=0 restores the round trip.
     static const bool fast = [] { const char* e = std::getenv("TLG_FAST_READ_FAULT"); return !(e && *e == '0'); }();
     if (fast && !assume_locks && !buffer_cache.IsRegionGpuModified(addr, size)) {
-        buffer_cache.ReleaseReadProtection(addr, size);
+        // Hybrid tracks GPU dirtiness and read protection together under the
+        // region lock. A clean observation needs no transition. A GPU writer
+        // can re-protect this page immediately after the lock-free query.
+        if (!VideoCore::RegionManager::HybridReadProtectionEnabled()) {
+            buffer_cache.ReleaseReadProtection(addr, size);
+        }
     } else if (!assume_locks && !image_readback && buffer_cache.TryEagerRead(addr, size)) {
         // tlg: served from the copy made at the last fence (TLG_EAGER_READBACK). Not after an
         // image readback: that resolved newer data the buffer copy would overwrite.

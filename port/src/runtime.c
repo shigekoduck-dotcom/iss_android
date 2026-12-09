@@ -172,7 +172,11 @@ static size_t write_merge_min(void) {
     static size_t min;
     if (!min) {
         const char *env=getenv("TLG_WRITE_MERGE_MIN");
+        #ifdef __ANDROID__
+        long value=env && *env ? strtol(env,NULL,10) : 16; /* Android port's measured default */
+#else
         long value=env && *env ? strtol(env,NULL,10) : 64;
+#endif
         if (value<16) value=16;
         if (value>4096) value=4096;
         if (value!=64) printf("Runtime: write merge floor %ld bytes (TLG_WRITE_MERGE_MIN)\n",value);

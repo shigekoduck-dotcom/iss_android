@@ -37,7 +37,7 @@ struct {GpuReadbacksMode mode=GpuReadbacksMode::Relaxed;
     auto GetReadbacksMode() {return mode;}} EmulatorSettings;
 namespace TlgToggle {enum {DeferredReadback}; bool Disabled(int) {return false;}}
 bool ReadbackStatsEnabled() {return false;} s64 NowNs() {return 0;}
-struct Counters {std::atomic<u64> count{},queue_ns{},flush_ns{},stale{},deferred_ns{},applied{},shared_completions{},mapped_stale{},mapped_applied{},mapped_bytes{},mapped_partial{},mapped_partial_kept{},mapped_partial_retry{},deferred_retries{},retry_applied{};};
+struct Counters {std::atomic<u64> count{},queue_ns{},flush_ns{},stale{},deferred_ns{},applied{},shared_completions{},mapped_stale{},mapped_applied{},direct_publications{},snapshot_allocation_avoided{},mapped_bytes{},mapped_partial{},mapped_partial_kept{},mapped_partial_retry{},deferred_retries{},retry_applied{};};
 Counters& Readbacks() {static Counters c;return c;} void ReportReadbacks() {}
 struct Queue {
     std::mutex mutex;std::condition_variable cv;
@@ -71,6 +71,7 @@ struct Queue {
 struct Semaphore {
     std::mutex mutex;std::condition_variable cv;u64 complete_tick=0;unsigned waiters=0;
     Queue* queue;
+    bool IsFree(u64 tick){std::lock_guard lock(mutex);return complete_tick>=tick;}
     void Wait(u64 tick) {
         assert(tick==1 || tick==2);assert(std::this_thread::get_id()!=queue->owner);
         std::unique_lock lock(mutex);++waiters;cv.notify_all();
@@ -82,7 +83,8 @@ struct Semaphore {
     }
     void Complete(u64 tick=1) {std::lock_guard lock(mutex);complete_tick=std::max(complete_tick,tick);cv.notify_all();}
 };
-struct Scheduler {Semaphore timeline;auto GetWorkSemaphore() {return &timeline;}};
+struct RegionManager {static bool HybridReadProtectionEnabled(){return true;}};
+struct Scheduler {IssReadCost::FeedbackSubmit feedback_submit; void TagReadbackPrior(u64){} unsigned WorkSinceSubmit(){return 300;} u64 CurrentTick(){return 1;} IssReadCost::Submission ReadbackSubmission(u64){return {};} Semaphore timeline;auto GetWorkSemaphore() {return &timeline;}};
 struct Tracker {
     Queue* queue;std::mutex mutex;bool gpu=true,cpu=false;unsigned marks=0;
     bool IsRegionGpuModified(VAddr,u64){std::lock_guard lock(mutex);return gpu;}
@@ -110,6 +112,7 @@ struct Buffer {};
 struct BufferCache {
     struct Copy {u64 srcOffset=0,dstOffset=0,size=16;};
     struct DeferredReadback {
+        struct Span {const u8* source;};std::vector<Span> mapped_spans;bool direct_publication=false;
         bool mapped=false,page_scoped=false,partial=false;u64 snapshot_size=0;std::vector<u8> mapped_snapshot;
         std::array<u8,16> snapshot;
         struct Staging {u8* mapped;u64 offset=0;void Invalidate() {}} staging;
@@ -317,7 +320,7 @@ class RelaxedDeferredTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             src = Path(directory) / "readback.cpp"
             binary = Path(directory) / "readback"
-            src.write_text(PREAMBLE + bodies + MAIN)
+            src.write_text((ROOT / "port/gpu/shim/iss_read_cost.h").read_text() + "\n" + PREAMBLE + bodies + MAIN)
             flags = ["-D__ANDROID__=1", "-DISS_ANDROID_BIONIC=1"] if bionic else []
             result = subprocess.run([CXX, "-std=c++20", "-O2", "-pthread", *flags,
                                      f"-DNATIVE_BIONIC={int(bionic)}", "-I",

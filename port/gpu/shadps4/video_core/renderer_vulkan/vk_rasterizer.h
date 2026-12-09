@@ -201,6 +201,7 @@ public:
     /// A guest write hit a protected page.
     /// tlg: nowait: the fault comes from a TLG_NOWAIT_WRITES instruction (page_manager.cpp).
     bool OnWriteFault(VAddr addr, bool assume_locks, bool nowait = false);
+    void PrepareConditionalRead(VAddr addr);
     /// tlg: lagged: the fault comes from a TLG_LAGGED_READS instruction (page_manager.cpp).
     bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false, bool lagged = false);
     void ProcessDownloadImages();

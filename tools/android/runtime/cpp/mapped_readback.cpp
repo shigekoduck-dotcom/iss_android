@@ -31,9 +31,9 @@ struct Settings {
     bool IsDirectMemoryAccessEnabled(){return dma;}
 } EmulatorSettings;
 struct Stats {
-    std::atomic<u64> mapped_prefetch_narrowed{},mapped_wider_wait_bypassed{},mapped_coherent_skipped{},
+    std::atomic<u64> mixed_pages_skipped{},wide_attempts{},wide_neighbors{},mapped_prefetch_narrowed{},mapped_wider_wait_bypassed{},mapped_coherent_skipped{},
         mapped_current{},mapped_unavailable{},mapped_scheduled{},mapped_applied{},
-        mapped_bytes{},mapped_partial{},mapped_partial_kept{},mapped_partial_retry{},mapped_stale{},mapped_inline{},mapped_submitted{},joined{},deferred{},deferred_bytes{};
+        direct_publications{},snapshot_allocation_avoided{},mapped_bytes{},mapped_partial{},mapped_partial_kept{},mapped_partial_retry{},mapped_stale{},mapped_inline{},mapped_submitted{},joined{},deferred{},deferred_bytes{};
 };
 Stats& Readbacks(){static Stats s;return s;}
 bool ReadbackStatsEnabled(){return true;}
@@ -115,6 +115,11 @@ enum class MemoryType {Sparse,HostCached};
 struct Buffer {VAddr cpu_addr=0x10000000;u64 size_bytes=0x80000;};
 struct Ranges {
     std::vector<std::pair<VAddr,VAddr>> intervals;
+    bool Intersects(VAddr start, u64 size) const {
+        return std::any_of(intervals.begin(), intervals.end(), [&](const auto& r) {
+            return r.first < start + size && start < r.second;
+        });
+    }
     void Normalize(){
         std::sort(intervals.begin(),intervals.end());
         std::vector<std::pair<VAddr,VAddr>> merged;
@@ -196,7 +201,7 @@ struct BufferCache {
     HybridStagingWindow hybrid_staging_hot_pages;
     std::mutex deferred_mutex,eager_mutex;
     std::vector<std::shared_ptr<DeferredReadback>> deferred_readbacks;
-    std::atomic<u32> deferred_count{},eager_count{};
+    std::atomic<u32> deferred_count{},eager_count{},merged_count{};
     static bool DeferredReadbackEnabled(){return true;}
     static bool MappedReadbackPolicy();
     std::tuple<const Buffer*,VAddr,VAddr> GetReadbackWindow(VAddr,u64);
@@ -218,12 +223,15 @@ struct BufferCache {
 } // namespace VideoCore
 
 int main(int argc,char** argv) {
-    const std::string mode=argc>1?argv[1]:"coherent";
+    const std::string scenario=argc>1?argv[1]:"coherent";
+    const bool hybrid_map=scenario.starts_with("hybrid_map_");
+    const std::string mode=hybrid_map ? scenario.substr(11) : scenario;
+    if(mode.starts_with("spread")) setenv("TLG_ISS_WIDE_READBACK","1",1);
     const bool targeted=mode=="hybrid_targeted_pages";
     if (targeted) setenv("TLG_ISS_HYBRID_TARGETED_STAGE","1",1);
     const bool hybrid_stage=mode=="hybrid_stage_write" || mode=="hybrid_stage_gap" || mode=="hybrid_batching";
-    VideoCore::RegionManager::hybrid_enabled=hybrid_stage || targeted;
-    const bool partial=mode.starts_with("partial_");
+    VideoCore::RegionManager::hybrid_enabled=hybrid_stage || targeted || hybrid_map;
+    const bool partial=mode.starts_with("partial_") || mode=="sparse_join";
     if(!partial)setenv("TLG_MAPPED_READBACK_PARTIAL","0",1);
     if(mode=="off")setenv("TLG_MAPPED_READBACK","0",1);
     if(mode=="currentoff")setenv("TLG_MAPPED_READBACK_CURRENT","0",1);
@@ -285,8 +293,62 @@ int main(int argc,char** argv) {
     c.resident_ranges.Add({{block,block+1},vk::DeviceMemory{m1},2});
     if(mode!="hole")c.resident_ranges.Add({{block+1,block+2},vk::DeviceMemory{m2},1});
     c.tracker.ranges={{base+0x3ff0,32},{base+0x4100,16}};
+    if(mode=="direct")c.tracker.ranges={{base+0x3010,16},{base+0x4210,24}};
     if(mode=="partial_gap")c.tracker.ranges={{base+0x3000,3*4096}};
     for(auto [a,n]:c.tracker.ranges){c.gpu_modified_ranges.Add(a,n);c.write_ticks.Write(a,n,7);}
+    if(mode=="direct") {
+        auto r=c.StartDeferredReadback(base+0x3010,4);
+        assert(r && r->mapped && c.mem.published.empty());
+        assert(!c.CaptureMappedReadback(*r));
+        assert(c.FinishDeferredReadback(*r,true));
+        assert(r->direct_publication && r->mapped_snapshot.empty() && c.mem.published.size()==40);
+        for (unsigned i=0;i<16;++i) assert(c.mem.published.at(base+0x3010+i)==device_memory[m1][32768+0x3010+i]);
+        for (unsigned i=0;i<24;++i) assert(c.mem.published.at(base+0x4210+i)==device_memory[m2][16384+0x210+i]);
+        return 0;
+    }
+    if(mode.starts_with("spread")) {
+        const VAddr neighbor = base + 0x18000;
+        c.tracker.ranges.emplace_back(neighbor,16);
+        c.gpu_modified_ranges.Add(neighbor,16);
+        c.write_ticks.Write(neighbor,16,mode=="spread_newer" ? 9 : 7);
+        if (mode!="spread_hole")
+            c.resident_ranges.Add({{block+6,block+7},vk::DeviceMemory{m2},2});
+        if (mode=="spread_inflight") {
+            const VAddr newer = base + 0x28000;
+            c.tracker.ranges.emplace_back(newer,16);
+            c.gpu_modified_ranges.Add(newer,16);
+            c.write_ticks.Write(newer,16,9);
+            auto r = c.StartDeferredReadback(base+0x3ff0,4);
+            assert(r && r->mapped && r->tick==7 && !r->Done());
+            assert(c.StartDeferredReadback(neighbor,4)==r);
+            assert(c.gpu_modified_ranges.Intersects(newer,16));
+            c.scheduler.sem.completed=7;
+            assert(c.FinishDeferredReadback(*r,false));
+            assert(c.mem.published.contains(neighbor) && !c.mem.published.contains(newer));
+            assert(c.scheduler.flushes==0 && c.runtime.copies==0);
+            return 0;
+        }
+        c.scheduler.sem.completed=7;
+        auto r=c.StartDeferredReadback(base+0x3ff0,4);
+        assert(r && r->mapped && r->Done());
+        assert(c.gpu_modified_ranges.Intersects(neighbor,16)==(mode!="spread"));
+        assert(r->CopiesTouchPages(neighbor,neighbor+4096)==(mode=="spread"));
+        assert(c.scheduler.flushes==0 && c.runtime.copies==0 && c.scheduler.sem.waited==0);
+        return 0;
+    }
+    if(mode=="mixed_window") {
+        const VAddr later=base+0x9000;
+        c.tracker.ranges.emplace_back(later,16);
+        c.gpu_modified_ranges.Add(later,16);c.write_ticks.Write(later,16,9);
+        auto r=c.StartDeferredReadback(base+0x3ff0,4);
+        assert(r && r->mapped && r->tick==7 && !r->applied);
+        assert(c.FinishDeferredReadback(*r,true));
+        assert(c.mem.published.size()==48 && c.mem.published.contains(base+0x4100));
+        assert(!c.mem.published.contains(later) && c.gpu_modified_ranges.Intersects(later,16));
+        assert(c.tracker.IsRegionGpuModified(later,16) && c.scheduler.sem.waited==7);
+        assert(Readbacks().mixed_pages_skipped==1 && c.runtime.copies==0);
+        return 0;
+    }
     if(mode.starts_with("priority_")) {
         c.resident_ranges.Add({{block+2,block+3},vk::DeviceMemory{m2},2});
         const u64 neighbor_tick=mode=="priority_same_tick"?7:mode=="priority_current"?10:9;
@@ -365,6 +427,21 @@ int main(int argc,char** argv) {
         c.tracker.ranges.emplace_back(base+0x9000,16);
         c.gpu_modified_ranges.Add(base+0x9000,16);
         c.write_ticks.Write(base+0x9000,16,10);
+    }
+    if (mode=="sparse_join") {
+        // This page has the same producer tick but its dirty range is held by
+        // another pending copy when the first snapshot is created.
+        c.write_ticks.Write(base+0x5000,16,7);
+        auto first=c.StartDeferredReadback(base+0x3ff0,4);
+        assert(first && first->mapped && !first->applied);
+        // Recovery restores that dirty range inside the first snapshot's 64-KiB envelope.
+        c.tracker.ranges.emplace_back(base+0x5000,16);
+        c.gpu_modified_ranges.Add(base+0x5000,16);
+        auto next=c.StartDeferredReadback(base+0x5000,4);
+        assert(next && next!=first && next->tick==7);
+        assert(c.FinishDeferredReadback(*next,true));
+        assert(c.mem.published.contains(base+0x5000));
+        return 0;
     }
     const bool current=mode=="current" || mode=="currentoff" || mode=="currentready" ||
         mode=="currentstale" || mode=="currentmapfail" || mode=="currentnoncoherent";

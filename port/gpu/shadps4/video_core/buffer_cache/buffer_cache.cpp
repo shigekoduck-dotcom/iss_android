@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "iss_read_cost.h"
+#ifdef ISS_ANDROID_BIONIC
+#include "iss_session.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -76,11 +80,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
                 EmulatorSettings.GetReadbacksMode() == GpuReadbacksMode::Relaxed
                     ? "cache owner" : "guest thread");
 #if defined(__ANDROID__) && defined(ISS_ANDROID_BIONIC)
-    std::printf("ISS hybrid V6 (V2 baseline): read protection=%s, staged buffer copies=%s, eager fence copies=%s, selective backoff=%s\n",
-                RegionManager::HybridReadProtectionEnabled() ? "on" : "off",
-                std::getenv("TLG_MAPPED_READBACK") && std::getenv("TLG_MAPPED_READBACK")[0] == '0' ? "on" : "off",
-                std::getenv("TLG_EAGER_READBACK") && std::getenv("TLG_EAGER_READBACK")[0] == '1' ? "on" : "off",
-                std::getenv("TLG_ISS_EAGER_BACKOFF_63") && std::getenv("TLG_ISS_EAGER_BACKOFF_63")[0] == '1' ? "on" : "off");
+    IssSession::hybrid_reads.store(RegionManager::HybridReadProtectionEnabled());
     std::printf("ISS experimental hybrid read protection: %s (readbacks=%d)\n",
                 RegionManager::HybridReadProtectionEnabled() ? "on" : "off",
                 static_cast<int>(EmulatorSettings.GetReadbacksMode()));
@@ -134,8 +134,9 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     residency_coherent = bool(residency_flags & vk::MemoryPropertyFlagBits::eHostCoherent);
     mapped_readbacks_enabled = MappedReadbackPolicy() &&
         bool(residency_flags & vk::MemoryPropertyFlagBits::eHostVisible) &&
-        (residency_coherent || instance.NonCoherentAtomSize() <= 4096);
-    std::printf("GPU: mapped arena readback: %s (host-visible=%d coherent=%d atom=%llu)\n",
+        (residency_coherent || (!RegionManager::HybridReadProtectionEnabled() &&
+                                instance.NonCoherentAtomSize() <= 4096));
+    std::printf("GPU: mapped arena readback: %s (host-visible=%d coherent=%d atom=%llu); staging fallback available\n",
                 mapped_readbacks_enabled ? "on" : "off",
                 bool(residency_flags & vk::MemoryPropertyFlagBits::eHostVisible),
                 residency_coherent, static_cast<unsigned long long>(instance.NonCoherentAtomSize()));
@@ -230,7 +231,8 @@ struct ReadbackStats {
     /// to the download), guest time from the request to the copy applied, bytes copied.
     std::atomic<u64> deferred{0}, joined{0}, local_joined{0}, applied{0}, stale{0}, deferred_ns{0},
         deferred_bytes{0};
-    std::atomic<u64> shared_completions{0};
+    std::atomic<u64> mixed_pages_skipped{};
+    std::atomic<u64> shared_completions{0}, wide_attempts{0}, wide_neighbors{0};
     std::atomic<u64> deferred_retries{0}, retry_applied{0};
     std::atomic<u64> cpu_store_applied{0}, cpu_store_fallback{0},
         cpu_store_coverage_rejected{0}, cpu_store_backing_rejected{0};
@@ -238,6 +240,7 @@ struct ReadbackStats {
     std::atomic<u64> mapped_scheduled{0}, mapped_applied{0}, mapped_bytes{0},
         mapped_current{0}, mapped_unavailable{0}, mapped_stale{0}, mapped_inline{0},
         mapped_submitted{0};
+    std::atomic<u64> direct_publications{}, snapshot_allocation_avoided{};
     std::atomic<u64> mapped_partial{0}, mapped_partial_kept{0}, mapped_partial_retry{0};
     std::atomic<u64> mapped_prefetch_narrowed{0}, mapped_wider_wait_bypassed{0},
         mapped_coherent_skipped{0};
@@ -308,6 +311,9 @@ void ReportReadbacks() {
                 static_cast<unsigned long long>(r.mapped_current.exchange(0)),
                 static_cast<unsigned long long>(r.mapped_unavailable.exchange(0)),
                 static_cast<unsigned long long>(r.mapped_stale.exchange(0)));
+    std::printf("  hybrid direct publication: %llu completions, %llu snapshot allocation bytes avoided\n",
+                static_cast<unsigned long long>(r.direct_publications.exchange(0)),
+                static_cast<unsigned long long>(r.snapshot_allocation_avoided.exchange(0)));
     std::printf("  mapped ready on owner: %llu published without guest wait/publication round trip\n",
                 static_cast<unsigned long long>(r.mapped_inline.exchange(0)));
     std::printf("  mapped current submitted: %llu without a staging copy; deferred retries: "
@@ -324,6 +330,11 @@ void ReportReadbacks() {
                 static_cast<unsigned long long>(r.mapped_prefetch_narrowed.exchange(0)),
                 static_cast<unsigned long long>(r.mapped_wider_wait_bypassed.exchange(0)),
                 static_cast<unsigned long long>(r.mapped_coherent_skipped.exchange(0)));
+    std::printf("  hybrid mixed prefetch: %llu unfinished neighbor pages skipped\n",
+                static_cast<unsigned long long>(r.mixed_pages_skipped.exchange(0)));
+    std::printf("  hybrid mapped batches: %llu attempted, %llu with extra blocks recorded\n",
+                static_cast<unsigned long long>(r.wide_attempts.exchange(0)),
+                static_cast<unsigned long long>(r.wide_neighbors.exchange(0)));
     std::printf("  CPU write merge: %llu applied, %.2f MB, %llu rejected\n",
                 static_cast<unsigned long long>(r.cpu_merge_applied.exchange(0)),
                 r.cpu_merge_bytes.exchange(0) / 1048576.0,
@@ -380,6 +391,7 @@ std::tuple<const Buffer*, VAddr, VAddr> BufferCache::GetReadbackWindow(VAddr dev
 
 void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool assume_locks,
                              const std::function<bool()>& prepare) {
+    auto* const sample = IssReadCost::active;
     const s64 queued_at = ReadbackStatsEnabled() ? NowNs() : 0;
     // A native store proof and its ordinary readback share the initial owner command.
     // Never repeat the proof on a stale retry or synchronous fallback.
@@ -391,7 +403,9 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
         }
         return handled;
     };
-    const auto flush_request = [this, device_addr, size, is_write, queued_at, &prepare_once] {
+    const auto flush_request = [this, device_addr, size, is_write, queued_at, &prepare_once, sample] {
+        IssReadCost::Bind bind{sample};
+        IssReadCost::Timer timer{IssReadCost::Fallback};
         if (prepare_once()) return;
         const s64 started_at = queued_at ? NowNs() : 0;
         const auto [arena, window_start, window_end] = GetReadbackWindow(device_addr, size);
@@ -406,6 +420,13 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
             r.flush_ns.fetch_add(NowNs() - started_at);
             ReportReadbacks();
         }
+    };
+    const auto queue_flush = [&] {
+        const auto enqueued = IssReadCost::Now(sample);
+        liverpool->SendCommand<true, true>([&] {
+            IssReadCost::Add(sample, IssReadCost::Queue, enqueued);
+            flush_request();
+        });
     };
     if (assume_locks) {
         // A GPU-side thread touched the memory itself: it has to wait for the GPU.
@@ -426,9 +447,35 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
         for (unsigned attempt = 0; attempt < max_attempts; ++attempt) {
             if (attempt && queued_at) Readbacks().deferred_retries.fetch_add(1);
             std::shared_ptr<DeferredReadback> readback;
+#ifdef ISS_ANDROID_BIONIC
+            IssReadCost::Submission submission{};
+            IssReadCost::Origin origin = IssReadCost::Origin::Unknown;
+#endif
+            const auto enqueued = IssReadCost::Now(sample);
             liverpool->SendCommand<true, true>([&] {
+                IssReadCost::Add(sample, IssReadCost::Queue, enqueued);
+                IssReadCost::Bind bind{sample};
+                IssReadCost::Timer timer{IssReadCost::Owner};
+                if (sample) ++sample->requests;
                 if (prepare_once()) return;
+#ifdef ISS_ANDROID_BIONIC
+                const auto open_work = !is_write ? scheduler.WorkSinceSubmit() : 0;
+                const auto open_tick = (sample || !is_write) ? scheduler.CurrentTick() : 0;
+#endif
                 readback = StartDeferredReadback(device_addr, size);
+#ifdef ISS_ANDROID_BIONIC
+                if (!is_write && readback && readback->mapped && readback->tick == open_tick &&
+                    RegionManager::HybridReadProtectionEnabled()) {
+                    scheduler.TagReadbackPrior(open_tick);
+                    scheduler.feedback_submit.NoteForced(open_tick, open_work);
+                    scheduler.feedback_submit.Arm(open_tick + 1);
+                }
+                if (sample && readback) {
+                    submission = scheduler.ReadbackSubmission(readback->tick);
+                    origin = IssReadCost::Classify(readback->mapped, readback->tick, open_tick);
+                }
+#endif
+                if (sample && readback && readback->applied.load(std::memory_order_acquire)) ++sample->ready;
                 if (!readback && is_write) {
                     // Nothing to copy back, as when DownloadMemory finds nothing.
                     memory_tracker->MarkRegionAsCpuModified(device_addr, size);
@@ -452,10 +499,25 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
                         // the owner instead of waiting its obsolete tick/publication.
                         if (readback->stale.load(std::memory_order_acquire) ||
                             readback->recovered.load(std::memory_order_acquire)) return;
-                        scheduler.GetWorkSemaphore()->Wait(readback->tick);
+                        {
+                            IssReadCost::Timer timer{IssReadCost::GpuWait};
+#ifdef ISS_ANDROID_BIONIC
+                            if (sample) {
+                                IssReadCost::MeasureWait(*sample, *scheduler.GetWorkSemaphore(),
+                                                         readback->tick, origin, submission);
+                            } else
+#endif
+                            {
+                                scheduler.GetWorkSemaphore()->Wait(readback->tick);
+                            }
+                        }
                         if (readback->stale.load(std::memory_order_acquire) ||
                             readback->recovered.load(std::memory_order_acquire)) return;
+                        const auto enqueued_again = IssReadCost::Now(sample);
                         liverpool->SendCommand<true, true>([&] {
+                            IssReadCost::Add(sample, IssReadCost::Queue, enqueued_again);
+                            IssReadCost::Bind bind{sample};
+                            IssReadCost::Timer timer{IssReadCost::Owner};
                             FinishDeferredReadback(*readback, false);
                         });
                     });
@@ -487,7 +549,7 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
                 if (queued_at) {
                     Readbacks().stale.fetch_add(1);
                 }
-                liverpool->SendCommand<true, true>(flush_request);
+                queue_flush();
             } else if (readback) {
                 if (queued_at) {
                     Readbacks().deferred_ns.fetch_add(NowNs() - queued_at);
@@ -499,7 +561,7 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
             return;
         }
     } else {
-        liverpool->SendCommand<true, true>(flush_request);
+        queue_flush();
     }
 }
 
@@ -652,6 +714,19 @@ u64 BufferCache::CollectDownloads(const Buffer* arena, VAddr device_addr, u64 si
         gpu_modified_ranges.Subtract(address, size);
     });
     return total_size_bytes;
+}
+
+void BufferCache::PrepareConditionalRead(VAddr addr) {
+    if (!memory_tracker->IsRegionGpuModified(addr, sizeof(u32))) return;
+    // DownloadMemory clears ownership by page. Preserve every dirty byte on
+    // the predicate page without dragging neighboring effect buffers to the CPU.
+    constexpr u64 page_size = 4096;
+    const VAddr page = Common::AlignDown(addr, page_size);
+    const u32 block = page >> block_shift;
+#ifdef ISS_ANDROID_BIONIC
+    IssSession::predicate_downloads.fetch_add(1, std::memory_order_relaxed);
+#endif
+    DownloadMemory(GetArena(block, block), page, page_size);
 }
 
 void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size) {
@@ -1665,7 +1740,9 @@ bool BufferCache::MappedReadbackPolicy() {
 }
 
 void BufferCache::NoteDeviceWrite(VAddr address, u64 size, u64 tick) {
-    if (!write_ticks.Write(address, size, tick)) return;
+    // Staged snapshots only need notifications while a copy is pending.
+    // The per-page tick tree is queried exclusively by the mapped path.
+    if (mapped_readbacks_enabled && !write_ticks.Write(address, size, tick)) return;
     // Unlike a staging copy, a mapped read has not taken its snapshot yet. Uploads
     // and tiling as well as shader writes must invalidate it before device execution.
     if (!deferred_count.load(std::memory_order_acquire)) return;
@@ -1772,6 +1849,11 @@ bool BufferCache::PrepareMappedReadback(DeferredReadback& readback, u64 bytes, b
 }
 
 bool BufferCache::CaptureMappedReadback(DeferredReadback& readback) {
+    IssReadCost::Timer timer{IssReadCost::Capture};
+    if (auto* sample = IssReadCost::active) {
+        sample->copies += readback.copies.size();
+        sample->bytes += readback.snapshot_size;
+    }
     // Only the Relaxed cache owner publishes these reads. No device pointer is read
     // until the old submission (including its HOST_READ barrier) has completed.
     if (EmulatorSettings.GetReadbacksMode() != GpuReadbacksMode::Relaxed ||
@@ -1779,6 +1861,22 @@ bool BufferCache::CaptureMappedReadback(DeferredReadback& readback) {
         !scheduler.GetWorkSemaphore()->IsFree(readback.tick)) return false;
     readback.publication_copies.clear();
     readback.retry_copies.clear();
+    // On the cache owner the mappings stay resident throughout publication.
+    // Validate the whole envelope once. An unrelated newer page can only
+    // send this read through the existing per-copy validation path.
+    readback.direct_publication = RegionManager::HybridReadProtectionEnabled() &&
+        residency_coherent && !readback.copies.empty() &&
+        readback.copies.size() == readback.mapped_spans.size() &&
+        !readback.invalid_pages.Overlaps(readback.start, readback.end) &&
+        write_ticks.Latest(readback.start, readback.end - readback.start) <= readback.tick &&
+        std::equal(readback.copies.begin(), readback.copies.end(), readback.mapped_spans.begin(),
+                   [](const auto& copy, const auto& span) {
+                       return span.destination == copy.dstOffset && span.size == copy.size;
+                   });
+    if (readback.direct_publication) {
+        readback.partial = false;
+        return true;
+    }
     for (const auto& copy : readback.copies) {
         const VAddr start = readback.arena_base + copy.srcOffset, end = start + copy.size;
         const bool changed = readback.invalid_pages.Overlaps(start, end) ||
@@ -1809,8 +1907,18 @@ bool BufferCache::CaptureMappedReadback(DeferredReadback& readback) {
     readback.mapped_snapshot.resize(readback.snapshot_size);
     const auto device = instance.GetDevice();
     const u64 atom = instance.NonCoherentAtomSize();
+    // Both lists are built in increasing snapshot destination order. A span
+    // may cross a copy boundary and a copy may cross residency allocations.
+    size_t first_copy = 0;
     for (const auto& span : readback.mapped_spans) {
-        for (const auto& copy : readback.publication_copies) {
+        while (first_copy < readback.publication_copies.size()) {
+            const auto& copy = readback.publication_copies[first_copy];
+            if (copy.dstOffset + copy.size > span.destination) break;
+            ++first_copy;
+        }
+        for (size_t i = first_copy; i < readback.publication_copies.size(); ++i) {
+            const auto& copy = readback.publication_copies[i];
+            if (copy.dstOffset >= span.destination + span.size) break;
             const u64 begin = std::max(span.destination, copy.dstOffset);
             const u64 end = std::min(span.destination + span.size, copy.dstOffset + copy.size);
             if (begin >= end) continue;
@@ -1844,7 +1952,7 @@ std::shared_ptr<BufferCache::DeferredReadback> BufferCache::StartDeferredReadbac
     const bool prioritize_request = mapped_readbacks_enabled &&
         EmulatorSettings.GetReadbacksMode() == GpuReadbacksMode::Relaxed &&
         !EmulatorSettings.IsDirectMemoryAccessEnabled();
-    if (prioritize_request && !memory_tracker->IsRegionGpuModified(device_addr, size)) {
+    if ((prioritize_request || RegionManager::HybridReadProtectionEnabled()) && !memory_tracker->IsRegionGpuModified(device_addr, size)) {
         // Another completion cleared this request while it was queued. Starting a
         // neighbor's prefetch here can introduce an entirely unrelated GPU wait.
         if (ReadbackStatsEnabled()) Readbacks().mapped_coherent_skipped.fetch_add(1);
@@ -1857,17 +1965,25 @@ std::shared_ptr<BufferCache::DeferredReadback> BufferCache::StartDeferredReadbac
         // Another guest thread is already waiting for this memory: wait for the same copy.
         std::scoped_lock lock{deferred_mutex};
         for (const auto& readback : deferred_readbacks) {
-            const VAddr join_start = readback->mapped ? device_addr : window_start;
-            const VAddr join_end = readback->mapped ? device_addr + size : window_end;
+            const bool join_request = readback->mapped || RegionManager::HybridReadProtectionEnabled();
+            const VAddr join_start = join_request ? device_addr : window_start;
+            const VAddr join_end = join_request ? device_addr + size : window_end;
             if (!readback->Done() && !readback->stale && !readback->lagged &&
                 readback->start <= join_start &&
                 join_end <= readback->end) {
                 // A staging envelope covers 512 KiB, but not necessarily each
                 // page inside it. Never return an unrelated incomplete snapshot.
-                if (!readback->mapped &&
-                    !readback->CopiesTouchPages(device_addr, device_addr + size)) {
-                    continue;
+                // A scheduling window can contain gaps. Every requested page
+                // must have data in this snapshot before another fault joins it.
+                bool covered = true;
+                for (VAddr page = Common::AlignDown(device_addr, u64{4096});
+                     page < device_addr + size; page += 4096) {
+                    if (!readback->CopiesTouchPages(page, page + 4096)) {
+                        covered = false;
+                        break;
+                    }
                 }
+                if (!covered) continue;
                 if (readback->mapped && wait_tick_limit && readback->tick > wait_tick_limit &&
                     !scheduler.GetWorkSemaphore()->IsFree(readback->tick)) {
                     // Its wider prefetch waits longer than our own data needs.
@@ -1910,19 +2026,31 @@ std::shared_ptr<BufferCache::DeferredReadback> BufferCache::StartDeferredReadbac
     const VAddr prefetch_start = std::max<VAddr>(Common::AlignDown(device_addr, u64{65536}), arena->cpu_addr);
     const VAddr prefetch_end = std::min<VAddr>(std::max<VAddr>(prefetch_start + 65536, required_end),
                                               arena->cpu_addr + arena->size_bytes);
-    for (unsigned attempt = 0; attempt < (try_mapped ? 3u : 1u); ++attempt) {
-        const bool mapped_attempt = try_mapped && attempt < 2;
-        if (mapped_attempt && attempt == 1 && required_start == prefetch_start &&
-            required_end == prefetch_end) continue;
-        // Match the release's 64 KiB mapped prefetch. An unrelated current-tick
-        // write elsewhere in the 512 KiB staging window must not disqualify it.
-        // If the prefetch is ineligible, retry only the requested pages (also in
-        // core025), preserving every dirty island in each page before unprotecting it.
-        const VAddr start = !mapped_attempt ? window_start : attempt ? required_start : prefetch_start;
-        const VAddr end = !mapped_attempt ? window_end : attempt ? required_end : prefetch_end;
+    // Batch scattered records from the same submitted producer, even while the
+    // fault is waiting for it. A newer producer must never extend this wait.
+    static const bool wide_enabled = [] {
+        const char* env = std::getenv("TLG_ISS_WIDE_READBACK");
+        return env && env[0] == '1';
+    }();
+    const bool batch_window = wide_enabled && RegionManager::HybridReadProtectionEnabled() && try_mapped &&
+        residency_coherent && wait_tick_limit && wait_tick_limit < scheduler.CurrentTick() &&
+        !deferred_count.load(std::memory_order_acquire) && !merged_count.load(std::memory_order_acquire) &&
+        ((window_start < prefetch_start && gpu_modified_ranges.Intersects(window_start, prefetch_start - window_start)) ||
+         (prefetch_end < window_end && gpu_modified_ranges.Intersects(prefetch_end, window_end - prefetch_end)));
+    // A later producer anywhere in a 64 KiB window used to discard all its
+    // eligible neighbors. Limit selection by page before collecting dirty bytes.
+    const bool mixed_window = RegionManager::HybridReadProtectionEnabled() && try_mapped &&
+        wait_tick_limit && wait_tick_limit < scheduler.CurrentTick() &&
+        write_ticks.Latest(prefetch_start, prefetch_end - prefetch_start) > wait_tick_limit;
+    enum Attempt { Wide, Prefetch, Required, Staging };
+    for (int attempt = batch_window ? Wide : try_mapped ? Prefetch : Staging; attempt <= Staging; ++attempt) {
+        const bool mapped_attempt = attempt != Staging;
+        if (attempt == Required && required_start == prefetch_start && required_end == prefetch_end) continue;
+        const VAddr start = attempt == Required ? required_start : attempt == Prefetch ? prefetch_start : window_start;
+        const VAddr end = attempt == Required ? required_end : attempt == Prefetch ? prefetch_end : window_end;
         // Overlapping copies are settled first, so their dirty ranges are available
         // and one readback cannot unmark memory another has not published yet.
-        const bool targeted_now = targeted_stage && !try_mapped && !mapped_attempt;
+        const bool targeted_now = targeted_stage && !mapped_attempt;
         SettleDeferredReadbacks(targeted_now ? required_start : start,
                                 targeted_now ? required_end : end,
                                 mapped_attempt ? wait_tick_limit : 0);
@@ -1954,12 +2082,63 @@ std::shared_ptr<BufferCache::DeferredReadback> BufferCache::StartDeferredReadbac
                     }
                 });
         }
+        if (attempt == Prefetch && mixed_window) {
+            selected = true;
+            u64 eligible_start = start;
+            unsigned skipped = 0;
+            const auto collect = [&](VAddr lo, VAddr hi) {
+                if (lo >= hi) return;
+                const auto first = readback->copies.size();
+                const auto offset = total_size_bytes;
+                total_size_bytes += CollectDownloads(arena, lo, hi - lo, readback->copies);
+                for (auto i = first; i < readback->copies.size(); ++i)
+                    readback->copies[i].dstOffset += offset;
+            };
+            for (VAddr page = start; page < end; page += 4096) {
+                if (page < required_end && page + 4096 > required_start) continue;
+                const u64 tick = write_ticks.Latest(page, 4096);
+                if (tick <= wait_tick_limit || scheduler.GetWorkSemaphore()->IsFree(tick)) continue;
+                collect(eligible_start, page);
+                eligible_start = page + 4096;
+                ++skipped;
+            }
+            collect(eligible_start, end);
+            if (skipped && ReadbackStatsEnabled()) Readbacks().mixed_pages_skipped.fetch_add(skipped);
+        }
+        if (attempt == Wide) {
+            // Check independent 64 KiB blocks. A newer write in a distant block
+            // must not discard usable neighbors or remove those newer dirty ranges.
+            // Always include the entire request. PrepareMappedReadback checks
+            // the actual producer and residency of every collected dirty span.
+            selected = true;
+            if (ReadbackStatsEnabled()) Readbacks().wide_attempts.fetch_add(1);
+            for (VAddr block = window_start; block < window_end; block += 65536) {
+                const VAddr end_block = std::min<VAddr>(block + 65536, window_end);
+                const bool required = block < required_end && required_start < end_block;
+                if (!required && (!gpu_modified_ranges.Intersects(block, end_block - block) ||
+                    write_ticks.Latest(block, end_block - block) > wait_tick_limit)) continue;
+                const auto first = readback->copies.size();
+                const u64 offset = total_size_bytes;
+                total_size_bytes += CollectDownloads(arena, block, end_block - block, readback->copies);
+                for (auto i = first; i < readback->copies.size(); ++i)
+                    readback->copies[i].dstOffset += offset;
+                if (total_size_bytes > 65536) break; // restored before the narrower retry
+            }
+        }
         if (!selected) {
             total_size_bytes = CollectDownloads(arena, start, end - start, readback->copies);
         }
         if (mapped_attempt) {
-            if (total_size_bytes && PrepareMappedReadback(*readback, total_size_bytes, false,
-                                                          attempt == 0 ? wait_tick_limit : 0)) break;
+            if (total_size_bytes && (attempt != Wide || total_size_bytes <= 65536) &&
+                PrepareMappedReadback(*readback, total_size_bytes, false,
+                                      attempt == Required ? 0 : wait_tick_limit)) {
+                if (attempt == Wide && ReadbackStatsEnabled() &&
+                    std::any_of(readback->copies.begin(), readback->copies.end(), [&](const auto& copy) {
+                        const auto addr = readback->arena_base + copy.srcOffset;
+                        return addr < prefetch_start || addr + copy.size > prefetch_end;
+                    })) Readbacks().wide_neighbors.fetch_add(1);
+                break;
+            }
             // CollectDownloads removed these ranges. Restore them before the next
             // attempt or the conventional, unchanged 512 KiB staging fallback.
             for (const auto& copy : readback->copies) {
@@ -2035,6 +2214,7 @@ std::shared_ptr<BufferCache::DeferredReadback> BufferCache::PendingDeferredReadb
 }
 
 bool BufferCache::FinishDeferredReadback(DeferredReadback& readback, bool wait) {
+    IssReadCost::Timer timer{IssReadCost::Publish};
     if (wait) {
         WaitReadbackTick(readback.tick);
     }
@@ -2062,7 +2242,8 @@ bool BufferCache::FinishDeferredReadback(DeferredReadback& readback, bool wait) 
     // Apply/unprotect only pages that were actually copied, never the entire window.
     // Copies on the same page are grouped: unmarking the page after the first copy
     // would otherwise prevent the remaining copies from being published.
-    const auto& copies = readback.mapped ? readback.publication_copies : readback.copies;
+    const auto& copies = readback.mapped && !readback.direct_publication
+                             ? readback.publication_copies : readback.copies;
     bool applied = true;
     ForEachReadbackCopyPageGroup(
         readback.arena_base, copies,
@@ -2084,8 +2265,10 @@ bool BufferCache::FinishDeferredReadback(DeferredReadback& readback, bool wait) 
                         const VAddr lo = std::max<VAddr>(copy_start, write_start);
                         const VAddr hi = std::min<VAddr>(copy_start + copy.size, write_end);
                         if (lo < hi) {
+                            const auto* source = readback.direct_publication
+                                ? readback.mapped_spans[i].source : mapped + copy.dstOffset;
                             memory->TryWriteBacking(reinterpret_cast<void*>(lo),
-                                mapped + copy.dstOffset + (lo - copy_start), hi - lo);
+                                source + (lo - copy_start), hi - lo);
                         }
                     }
                 });
@@ -2108,6 +2291,10 @@ bool BufferCache::FinishDeferredReadback(DeferredReadback& readback, bool wait) 
     }
     readback.applied.store(true, std::memory_order_release);
     if (readback.mapped && ReadbackStatsEnabled()) {
+        if (readback.direct_publication) {
+            Readbacks().direct_publications.fetch_add(1);
+            Readbacks().snapshot_allocation_avoided.fetch_add(readback.snapshot_size);
+        }
         Readbacks().mapped_applied.fetch_add(1);
         Readbacks().mapped_bytes.fetch_add(readback.snapshot_size);
     }
@@ -2317,10 +2504,10 @@ bool BufferCache::CpuWriteMergeRelaxed(VAddr dst, const void* src, int fill, u64
     // Bound the extra CPU snapshot. Aliases/permissions are checked atomically by
     // TryCpuWriteBacking; overlapping memcpy must keep the normal libc contract.
     if (!enabled || EmulatorSettings.IsDirectMemoryAccessEnabled() ||
-        size < 64 || size > (4ULL << 20) || dst + size < dst) return false;
+        size < 16 || size > (4ULL << 20) || dst + size < dst) return false;
     const auto source = reinterpret_cast<VAddr>(src);
     if (src && (source + size < source || (dst < source + size && source < dst + size))) return false;
-    std::vector<u8> payload(size);
+    boost::container::small_vector<u8, 64> payload(size);
     // Read a protected source on the caller, before entering the owner queue. A
     // source-image readback may itself fault/wait and cannot run on the cache owner.
     if (src) std::memcpy(payload.data(), src, size);
@@ -2345,6 +2532,10 @@ bool BufferCache::CpuWriteMergeRelaxed(VAddr dst, const void* src, int fill, u64
         texture_cache.InvalidateMemory(dst, size);
         applied = true;
     });
+    if (size < 64) {
+        (applied ? IssSession::small_merged : IssSession::small_fallback)
+            .fetch_add(1, std::memory_order_relaxed);
+    }
     if (ReadbackStatsEnabled()) {
         if (applied) {
             Readbacks().cpu_merge_applied.fetch_add(1);
