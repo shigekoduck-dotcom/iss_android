@@ -135,6 +135,7 @@ final class BionicVideoSettings {
   });
   updateSharpText.run();
   TextView patchLabel=new TextView(activity);patchLabel.setText(AppLanguage.text("Internal patches — verified executable", "Patches internos — executável validado"));patchLabel.setTextSize(18);patchLabel.setPadding(0,16,0,8);l.addView(patchLabel);
+  TextView rebuildNote=new TextView(activity);rebuildNote.setText(AppLanguage.text("These options rewrite the game's code, so a new combination compiles the AOT once (several minutes). Combinations you have used before start right away. Graphics quality sliders and FSR sharpening never need it.","Estas opções reescrevem o código do jogo, então uma combinação nova compila o AOT uma vez (vários minutos). Combinações já usadas iniciam na hora. Os controles de qualidade gráfica e a nitidez do FSR nunca precisam disso."));l.addView(rebuildNote);
   Spinner resolutionPatch=new Spinner(activity);
   String[] keys={"native","720p","900p","540p","480p","360p"};
   String[] modes={AppLanguage.text("Original (no patch)", "Original (sem patch)"),AppLanguage.text("1280 × 720 internal (720p)", "1280 × 720 interno (720p)"),AppLanguage.text("1600 × 900 internal (900p)", "1600 × 900 interno (900p)"),AppLanguage.text("960 × 540 internal (540p, experimental)", "960 × 540 interno (540p, experimental)"),AppLanguage.text("854 × 480 internal (480p, experimental)", "854 × 480 interno (480p, experimental)"),AppLanguage.text("640 × 360 internal (360p, experimental)", "640 × 360 interno (360p, experimental)")};

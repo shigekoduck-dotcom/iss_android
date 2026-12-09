@@ -58,6 +58,7 @@ final class PerfHudOverlay extends View {
     // 帧生成双帧率段（null = 未生效，显示单一帧率）。
     private volatile String snapFpsSegment;
     private volatile String snapGpu, snapCpu; // null = N/A（首轮差分或计数不可读）
+    private volatile String snapRam, snapTemp; // third row: memory and temperature (null = N/A)
 
     // ---- 采样状态（仅采样线程访问） ----
     private HandlerThread sampler;
@@ -152,6 +153,8 @@ final class PerfHudOverlay extends View {
             try { sampleFps(); } catch (Throwable ignored) {}
             try { sampleCpu(); } catch (Throwable ignored) {}
             try { sampleGpu(); } catch (Throwable ignored) {}
+            try { sampleRam(); } catch (Throwable ignored) {}
+            try { sampleTemp(); } catch (Throwable ignored) {}
             if(generation != sampleGeneration)return;
             uiHandler.post(()->{if(generation==sampleGeneration)invalidate();});
             handler.postDelayed(()->tick(generation,handler), TICK_MS);
@@ -313,6 +316,65 @@ final class PerfHudOverlay extends View {
         gpuPaths = null;
     }
 
+    /** RAM: the game's own resident memory (VmRSS of iss-probe) and the phone's used / total. */
+    private void sampleRam() {
+        android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(info);
+        String phone = info.totalMem > 0 ? String.format(java.util.Locale.US, "%.1f/%.1fG",
+                (info.totalMem - info.availMem) / 1073741824.0, info.totalMem / 1073741824.0) : null;
+        String game = null;
+        int pid = findGamePid();
+        if (pid > 0) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/" + pid + "/status"))) {
+                for (String line; (line = r.readLine()) != null; ) {
+                    if (line.startsWith("VmRSS:")) {
+                        long kb = Long.parseLong(line.replaceAll("[^0-9]", ""));
+                        game = String.format(java.util.Locale.US, "%.1fG", kb / 1048576.0);
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        snapRam = game != null && phone != null ? game + " (" + phone + ")" : game != null ? game : phone;
+    }
+
+    private String[] thermalZones;
+    /** Temperature: the hottest readable CPU/SoC thermal zone, else the battery. */
+    private void sampleTemp() {
+        if (thermalZones == null) {
+            java.util.ArrayList<String> zones = new java.util.ArrayList<>();
+            File[] all = new File("/sys/class/thermal").listFiles((d, n) -> n.startsWith("thermal_zone"));
+            if (all != null) for (File z : all) {
+                String type = PerfHudMetrics.readFirstLine(new File(z, "type").getPath());
+                if (type == null) continue;
+                String t = type.toLowerCase(java.util.Locale.US);
+                if ((t.contains("cpu") || t.contains("soc") || t.contains("tsens"))
+                        && PerfHudMetrics.readFirstLine(new File(z, "temp").getPath()) != null)
+                    zones.add(new File(z, "temp").getPath());
+            }
+            thermalZones = zones.toArray(new String[0]);
+        }
+        long best = Long.MIN_VALUE;
+        for (String zone : thermalZones) {
+            String v = PerfHudMetrics.readFirstLine(zone);
+            if (v == null) continue;
+            try { long t = Long.parseLong(v.trim()); if (t > 1000) t /= 1000; if (t > 0 && t < 150 && t > best) best = t; }
+            catch (NumberFormatException ignored) {}
+        }
+        String cpu = best != Long.MIN_VALUE ? "CPU " + best + "°C" : null;
+        String battery = null;
+        android.content.Intent b = context.registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        if (b != null) {
+            int tenths = b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+            if (tenths != Integer.MIN_VALUE && tenths > 0) battery = "BAT " + Math.round(tenths / 10f) + "°C";
+        }
+        snapTemp = cpu != null && battery != null ? cpu + " " + battery : cpu != null ? cpu : battery;
+    }
+
+    private String ramText() { return "RAM " + (snapRam != null ? snapRam : "N/A"); }
+    private String tempText() { return snapTemp != null ? snapTemp : "TEMP N/A"; }
+
     private String gpuText() { return "GPU " + (snapGpu != null ? snapGpu : "N/A"); }
     private String cpuText() { return "CPU " + (snapCpu != null ? snapCpu : "N/A"); }
 
@@ -320,9 +382,10 @@ final class PerfHudOverlay extends View {
         // A second line prevents 2x/3x/4x LSFG from pushing GPU/CPU off-screen.
         float first = pText.measureText(fpsText());
         float second = pText.measureText(gpuText()) + sepW + pText.measureText(cpuText());
+        float third = pText.measureText(ramText()) + sepW + pText.measureText(tempText());
         float available = Math.max(1f, getWidth() - marginPx * 2);
-        float width = Math.min(available, Math.max(first, second) + padPx * 2);
-        hudRect.set(0, 0, width, lineH * 2 + padPx * 3);
+        float width = Math.min(available, Math.max(first, Math.max(second, third)) + padPx * 2);
+        hudRect.set(0, 0, width, lineH * 3 + padPx * 4);
     }
     private void alignToAnchor() {
         final float w = hudRect.width(), h = hudRect.height();
@@ -385,6 +448,15 @@ final class PerfHudOverlay extends View {
         x += sepW;
         pText.setColor(0xff00e5ff);
         c.drawText(cpuText(), x, row2, pText);
+        float row3 = row2 + lineH + padPx;
+        x = padPx;
+        pText.setColor(0xffffd740);
+        c.drawText(ramText(), x, row3, pText);
+        x += pText.measureText(ramText());
+        c.drawText(" · ", x, row3, pSep);
+        x += sepW;
+        pText.setColor(0xffff6e40);
+        c.drawText(tempText(), x, row3, pText);
         c.restore();
         c.restore();
     }

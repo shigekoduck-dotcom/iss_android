@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import mmap
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -40,6 +41,18 @@ def patch_image(source, destination, patches):
         blob[:8] = b'BBPROBE5'
 
 
+def compile_jobs():
+    """Two compile jobs (the original budget); three on phones with 11 GB of RAM or more and
+    at least 6 cores, where a third job shortens the compile without memory pressure."""
+    try:
+        with open('/proc/meminfo') as info:
+            total_kb = next(int(line.split()[1]) for line in info if line.startswith('MemTotal:'))
+    except (OSError, StopIteration, ValueError):
+        return 2
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 2)
+    return 3 if total_kb >= 11 * 1024 * 1024 and cores >= 6 else 2
+
+
 def select(game, out, runtime):
     profile = json.loads((runtime/'aot/profile.json').read_text())
     actual = json.loads((out/'analysis.json').read_text())['source_sha256']
@@ -63,13 +76,15 @@ def select(game, out, runtime):
                 if hashlib.file_digest(stream, 'sha256').hexdigest() == digest.read_text().strip():
                     print('ISS-AOT cached', flush=True)
                     return library
+        cached = sum(1 for _ in cache.glob('*.so'))
+        print(f'ISS-AOT compiling-new {cached}', flush=True)
         print('Compiling native ARM64 units for the selected patches. The result will be cached.', flush=True)
         with tempfile.TemporaryDirectory(dir=cache) as directory:
             work = Path(directory)
             print('ISS-AOT patch-image', flush=True)
             patch_image(out/'boot-linked.bin', work/'boot-linked.bin', patches)
             (work/'eboot.elf').symlink_to(out/'eboot.elf')
-            compile_image(game, work, runtime/'aot/bin/bb-recomp', 2, runtime/'aot/bundle', entries, hooks)
+            compile_image(game, work, runtime/'aot/bin/bb-recomp', compile_jobs(), runtime/'aot/bundle', entries, hooks)
             print('ISS-AOT verifying', flush=True)
             with (work/'libIssAot.so').open('rb') as stream:
                 checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
