@@ -115,8 +115,8 @@ def main():
     user = data / "user"
     user.mkdir(parents=True, exist_ok=True)
     setup_environment(env, user)
-    from iss_language import configure_language
-    configure_language(env, game)
+    from iss_language import configure_language, LANGUAGES
+    language = configure_language(env, game)
     readbacks = env.get("TLG_READBACKS", env["ISS_READBACKS"])
     mode = {"0": "Disabled", "1": "Relaxed", "2": "Precise"}.get(readbacks, readbacks)
     temporal = "FSR 3.1" if env.get("TLG_UPSCALER") == "fsr3" else "off"
@@ -180,6 +180,13 @@ def main():
             str(image), "--content-profile", str(out / "content.bin"),
             "--patches", str(out / "patches.bin"),
             "--app0", str(game), "--user", str(user), "--timeout", "0"]
+    if env.get("ISS_BUTTON_ICONS") == "xbox":
+        # Private copy of the player's language package with Xbox-style icons (game folder untouched).
+        from iss_xbox_prompts import build as xbox_prompts
+        try:
+            args += xbox_prompts(game, user, LANGUAGES.get(language, (1, "english"))[1])
+        except Exception as error:  # never stop the launch over icons
+            print(f"Xbox prompts: PlayStation prompts kept ({error})", flush=True)
     engine = "native ARM64 AOT (no TSO)" if native_aot else "FEX"
     print("ISS preparation complete; entering " + engine + " game loader" +
           (" (Android Bionic)" if bionic else " (Linux glibc)"), flush=True)

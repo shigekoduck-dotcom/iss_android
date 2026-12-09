@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 /** One persisted setting for launcher and in-game UI; atomic publication to the presenter. */
 final class BionicPerformanceSettings {
- static final int[] LIMITS={30,60,120,240};
+ static final int[] LIMITS={30,40,45,60,120,240};
  static int limit(SharedPreferences p){int n=p.getInt("fps_limit",60);for(int v:LIMITS)if(n==v)return n;return 60;}
  static String summary(Activity a){SharedPreferences p=a.getSharedPreferences("iss",0);return limit(p)+" FPS · VSync "+(p.getBoolean("vsync",true)?AppLanguage.text("on", "ligado"):AppLanguage.text("off", "desligado"))+(p.getBoolean("ram_saver",false)?" · "+AppLanguage.text("RAM saver","Economia de RAM"):"")+(p.getBoolean("fast_cores",false)?" · "+AppLanguage.text("Fast cores","Núcleos rápidos"):"");}
  /** Launch-time options ("RAM saver", "Fast cores"): they apply when the game next starts. */
