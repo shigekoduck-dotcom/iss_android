@@ -70,6 +70,7 @@
 #include <unistd.h>
 
 #include "iss_present_proto.h"
+#include "pacing.h"
 
 #define TAG "IssPresent"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -141,7 +142,8 @@ static struct {
     /* FIFO mode (the connection's HELLO flags): frames wait in queue[] while a transaction is
      * outstanding. inflight is the id (txn_seq) of the newest transaction not yet completed, 0 none;
      * on_complete of an older one (after a surface loss, say) does not clear it. */
-    int fifo;
+    int fifo, requested_fifo;
+    IssPacing pacing;
     Queued queue[ISS_PRESENT_MAX_BUFFERS];
     uint32_t queue_head, queue_len;
     uint64_t txn_seq, inflight;
@@ -201,6 +203,7 @@ static void clear_queue(int release) {
 }
 
 static void drop_buffers(void) {
+    iss_pacing_reset(&S.pacing);
     clear_queue(0);
     S.inflight = 0;
     for (uint32_t i = 0; i < ISS_PRESENT_MAX_BUFFERS; ++i) {
@@ -211,6 +214,7 @@ static void drop_buffers(void) {
 }
 
 static void drop_surface_control(void) {
+    iss_pacing_reset(&S.pacing);
     /* No display: queued frames are dropped like any frame that arrives without one. A transaction
      * still outstanding on the old control is forgotten (its on_complete changes nothing). */
     clear_queue(1);
@@ -243,6 +247,7 @@ static void make_surface_control(void) {
 typedef struct {
     uint32_t session, generation, index; /* the buffer the transaction replaced; index == ~0: none */
     uint64_t frame;
+    uint64_t pacing_epoch;
     uint64_t seq; /* the transaction's id (S.txn_seq), compared with S.inflight */
     int trace_index;
     uint64_t trace_frame;
@@ -279,6 +284,9 @@ static void on_complete(void* ctx_, ASurfaceTransactionStats* stats) {
     } else if (fence >= 0) {
         close(fence);
     }
+    /* Only an actual compositor completion retires a submitted transaction. */
+    if (ctx->session == S.session && ctx->generation == S.generation)
+        iss_pacing_complete(&S.pacing, ctx->pacing_epoch);
     /* FIFO: this transaction is on the display, the next queued frame may go (applied by the
      * receive thread, see the top of the file). */
     if (ctx->gates && S.fifo && ctx->session == S.session && ctx->seq == S.inflight) {
@@ -347,6 +355,7 @@ static void show_frame(uint32_t generation, uint32_t index, uint64_t frame, uint
     api.set_visibility(t, S.sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     api.set_on_complete(t, ctx, on_complete);
     if (commit) api.set_on_commit(t, commit, on_commit);
+    ctx->pacing_epoch = iss_pacing_submit(&S.pacing);
     api.txn_apply(t);
     api.txn_delete(t);
     S.last_set = (int)index;
@@ -378,6 +387,19 @@ static void warn_fifo_without_commit(void) {
     }
 }
 
+/* Rendering faster than the display: never fill every buffer with compositor work. Keep one
+ * submitted transaction and return unseen frames at once with their own acquire fence, so the
+ * game's reuse still waits for its own writes (ported from the GoW3 Daedalus 3.0.0 presenter). */
+static void submit_newest(uint32_t generation, uint32_t index, uint64_t frame,
+                          uint32_t width, uint32_t height, int acquire_fd) {
+    if (iss_pacing_drop(&S.pacing, S.count)) {
+        ++S.pacing.discarded;
+        send_release(generation, index, frame, acquire_fd);
+        return;
+    }
+    show_frame(generation, index, frame, width, height, acquire_fd);
+}
+
 /* The game's MODE message: FIFO <-> newest wins, between two frames. Lock held.
  *  - FIFO -> newest wins: the newest queued frame is applied now (if it can be shown), every older
  *    queued frame is released unseen with its own acquire fence, as for any frame the display does
@@ -386,7 +408,8 @@ static void warn_fifo_without_commit(void) {
  *  - newest wins -> FIFO: nothing is queued yet and nothing outstanding counts, so the next frame is
  *    applied at once and the ones after it queue behind its commit. */
 static void set_fifo(int fifo) {
-    fifo = fifo != 0;
+    S.requested_fifo = fifo != 0;
+    fifo = S.requested_fifo && !iss_pacing_bounded(&S.pacing, S.count);
     if (fifo == S.fifo) return;
     S.fifo = fifo;
     S.inflight = 0;
@@ -407,7 +430,7 @@ static void set_fifo(int fifo) {
                 !S.bufs[newest.index])
                 send_release(newest.generation, newest.index, newest.frame, newest.fence);
             else
-                show_frame(newest.generation, newest.index, newest.frame, newest.width, newest.height, newest.fence);
+                submit_newest(newest.generation, newest.index, newest.frame, newest.width, newest.height, newest.fence);
         }
     } else {
         warn_fifo_without_commit();
@@ -428,6 +451,7 @@ static void present_frame(const iss_present_msg* m, int acquire_fd) {
     if (trace_index >= 0) trace_event(trace_index, "event=receive frame=%llu generation=%u buffer=%u received_ns=%lld",
                 (unsigned long long)m->frame, m->generation, m->index, (long long)trace_clock_ns());
     atomic_fetch_add(&S.frames, 1);
+    ++S.pacing.received;
     if (!S.sc || !api.ok) {
         /* No display now (surface lost, app paused): the frame is dropped; its own acquire fence
          * is the release (the game's writes are what the buffer still waits for). */
@@ -437,7 +461,7 @@ static void present_frame(const iss_present_msg* m, int acquire_fd) {
         return;
     }
     if (!S.fifo) {
-        show_frame(m->generation, m->index, m->frame, m->width, m->height, acquire_fd);
+        submit_newest(m->generation, m->index, m->frame, m->width, m->height, acquire_fd);
         return;
     }
     if (S.queue_len == ISS_PRESENT_MAX_BUFFERS) {
@@ -467,6 +491,7 @@ static void close_connection(void) {
     drop_buffers(); /* also the FIFO queue (no connection to release to) and the outstanding id */
     S.count = 0;
     S.fifo = 0;
+    S.requested_fifo = 0;
     /* The control stays: the next game connection shows on the same surface. */
 }
 
@@ -517,7 +542,8 @@ static void serve(int fd) {
             drop_buffers(); /* clears the FIFO queue too */
             S.generation = m.generation;
             S.count = m.count;
-            S.fifo = (m.flags & ISS_PRESENT_FLAG_FIFO) != 0;
+            S.requested_fifo = (m.flags & ISS_PRESENT_FLAG_FIFO) != 0;
+            S.fifo = S.requested_fifo && !iss_pacing_bounded(&S.pacing, S.count);
             LOGI("presentation: %s", S.fifo ? "FIFO (VSync on)" : "newest frame (VSync off)");
             if (S.fifo) warn_fifo_without_commit();
             iss_present_msg a = iss_present_make(ISS_PRESENT_HELLO);
@@ -530,6 +556,7 @@ static void serve(int fd) {
             drop_buffers(); /* clears the FIFO queue too: its frames belong to the old set */
             S.generation = m.generation;
             S.count = m.count <= ISS_PRESENT_MAX_BUFFERS ? m.count : 0;
+            set_fifo(S.requested_fifo);
             break;
         case ISS_PRESENT_BUFFER: {
             AHardwareBuffer* b = NULL;
@@ -591,6 +618,19 @@ JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_IssPresent_nativeSetFullscreen(
     pthread_mutex_unlock(&S.lock);
 }
 
+
+JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_IssPresent_nativeSetFramePacing(
+        JNIEnv* env, jclass cls, jint target, jint refresh) {
+    (void)env; (void)cls;
+    if (target < 1 || refresh < 1) return;
+    pthread_mutex_lock(&S.lock);
+    S.pacing.target = (unsigned)target;
+    S.pacing.display = (unsigned)refresh;
+    set_fifo(S.requested_fifo);
+    LOGI("FPS_PACING target=%u display_hz=%u bounded=%d", S.pacing.target,
+         S.pacing.display, iss_pacing_bounded(&S.pacing, S.count));
+    pthread_mutex_unlock(&S.lock);
+}
 
 JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_IssPresent_nativeSetFrameRate(JNIEnv* env,jclass cls,jfloat rate) {
     (void)env;(void)cls;

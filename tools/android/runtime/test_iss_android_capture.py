@@ -9,7 +9,7 @@ class AndroidCapture(unittest.TestCase):
  def test_owned_frame_ids_and_callback_lifetime(self):
   source=(ROOT/'tools/android/bionic/present/isspresent.c').read_text()
   structures=source[source.index('typedef struct {\n    uint32_t session, generation, index;'):source.index('static void wake_receiver')]
-  bodies='\n'.join(method(source,signature) for signature in ['static int64_t trace_clock_ns(', 'static void trace_event(', 'static void on_complete(', 'static void on_commit(', 'static void show_frame(', 'static void pump_queue(', 'static void present_frame('])
+  bodies='\n'.join(method(source,signature) for signature in ['static int64_t trace_clock_ns(', 'static void trace_event(', 'static void on_complete(', 'static void on_commit(', 'static void show_frame(', 'static void pump_queue(', 'static void submit_newest(', 'static void present_frame('])
   pre=r'''
 #include <assert.h>
 #include <stdint.h>
@@ -22,6 +22,7 @@ class AndroidCapture(unittest.TestCase):
 #include <pthread.h>
 #include "iss_present_proto.h"
 #include "geometry.h"
+#include "pacing.h"
 typedef int ASurfaceControl;
 typedef int AHardwareBuffer;
 typedef int ASurfaceTransaction;
@@ -40,7 +41,7 @@ static struct {
  uint64_t txn_seq,inflight;Queued queue[ISS_PRESENT_MAX_BUFFERS];
  AHardwareBuffer* bufs[ISS_PRESENT_MAX_BUFFERS];
  int trace_indices[ISS_PRESENT_MAX_BUFFERS];uint64_t trace_frames[ISS_PRESENT_MAX_BUFFERS];
- atomic_ullong frames;
+ atomic_ullong frames;IssPacing pacing;
 } S={.lock=PTHREAD_MUTEX_INITIALIZER,.fullscreen=1,.last_set=-1,.conn_fd=1,.session=1,.generation=1,.count=3};
 static void* callbacks[8];static void (*done[8])(void*,ASurfaceTransactionStats*);
 static unsigned applied=0,releases=0;static uint32_t last_release=0;

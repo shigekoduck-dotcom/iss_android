@@ -219,6 +219,7 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   if(destroyed)return;
   float refresh=getWindowManager().getDefaultDisplay().getRefreshRate();
   if(refresh!=lastObservedRefresh){lastObservedRefresh=refresh;record("Display: Android reports "+refresh+" Hz");}
+  IssPresent.framePacing(BionicPerformanceSettings.limit(getSharedPreferences("iss",0)),Math.max(1,Math.round(refresh)));
   showGraffitiGuideIfRequested();
   long n=IssPresent.frames();
   if(!failed&&n>0)status.setVisibility(View.GONE);

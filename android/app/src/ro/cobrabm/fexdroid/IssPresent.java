@@ -18,6 +18,15 @@ public final class IssPresent {
     private static native void nativeSetFullscreen(boolean enabled);
     private static native void nativeSetFrameRate(float rate);
     public static void frameRate(float rate) { nativeSetFrameRate(rate); }
+    private static native void nativeSetFramePacing(int target, int refresh);
+    private static int lastTarget, lastRefresh;
+    /** Target FPS above the display rate: the presenter keeps one frame with the compositor and
+     *  returns the rest unseen, so SurfaceFlinger never throttles rendering (GoW3 3.0.0). */
+    public static synchronized void framePacing(int target, int refresh) {
+        if (!used || target < 1 || refresh < 1 || (lastTarget == target && lastRefresh == refresh)) return;
+        nativeSetFramePacing(target, refresh);
+        lastTarget = target; lastRefresh = refresh;
+    }
     private static native void nativeShutdown();
 
     private static SurfaceHolder.Callback callback;

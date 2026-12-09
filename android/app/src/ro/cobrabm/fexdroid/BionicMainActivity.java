@@ -68,7 +68,7 @@ public final class BionicMainActivity extends Activity {
    LinearLayout driver=card(content,AppLanguage.text("Vulkan driver","Driver Vulkan"));BionicDriverSettings.add(this,driver);
    LinearLayout display=card(content,AppLanguage.text("HUD AND CONTROLS", "HUD E CONTROLES"));File hud=new File(getFilesDir(),"issport/hud.ini");hud.getParentFile().mkdirs();HudConfig.migrateLegacy(this,hud);button(display,"HUD — FPS / GPU / CPU",()->HudControls.show(this,hud,null));button(display,AppLanguage.text("Controls and D-pad swipes", "Controles e swipe pelo D-pad"),()->BionicPlayerMenu.controlSettings(this,null,null));
    final android.content.SharedPreferences iconPrefs=getSharedPreferences("iss",0);button(display,AppLanguage.text("Button icons · ","Ícones dos botões · ")+("xbox".equals(iconPrefs.getString("button_icons","playstation"))?"Xbox":"PlayStation"),()->{iconPrefs.edit().putString("button_icons","xbox".equals(iconPrefs.getString("button_icons","playstation"))?"playstation":"xbox").commit();showPage(2);});
-   LinearLayout saves=card(content,AppLanguage.text("Saves","Salvamentos"));saves.addView(label(AppLanguage.text("Import or export saves with the game closed.", "Importe ou exporte seus salvamentos com o jogo fechado."),14,0xffc7aba8));button(saves,AppLanguage.text("Export saves (ZIP)", "Exportar salvamentos (ZIP)"),()->chooseSave(false));button(saves,AppLanguage.text("Import saves (ZIP)", "Importar salvamentos (ZIP)"),()->chooseSave(true));
+   LinearLayout saves=card(content,AppLanguage.text("Saves","Salvamentos"));saves.addView(label(AppLanguage.text("Import or export saves with the game closed.", "Importe ou exporte seus salvamentos com o jogo fechado."),14,0xffc7aba8));button(saves,AppLanguage.text("Export saves (ZIP)", "Exportar salvamentos (ZIP)"),()->chooseSave(false));button(saves,AppLanguage.text("Import saves (ZIP)", "Importar salvamentos (ZIP)"),()->chooseSave(true));button(saves,AppLanguage.text("Save backups · ", "Backups de salvamentos · ")+(BionicSaveBackups.auto(getSharedPreferences("iss",0))?AppLanguage.text("automatic","automático"):AppLanguage.text("manual only","só manual")),()->BionicSaveBackups.show(this,()->{setBusy(true);status.setText(AppLanguage.text("Working on save backups…","Processando backups…"));},m->{setBusy(false);status.setText(m);}));
    LinearLayout logs=card(content,AppLanguage.text("LOGS","REGISTROS"));button(logs,AppLanguage.text("Export latest log", "Exportar último log"),()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"iss-android.log"),3));
    LinearLayout fg=card(content,"LOSSLESS.DLL · BLOODFRAME");button(fg,AppLanguage.text("Import Lossless.dll", "Importar Lossless.dll"),()->FramegenSettings.chooseDll(this));
   }else{
@@ -126,6 +126,8 @@ public final class BionicMainActivity extends Activity {
   new Thread(()->{
    try {
     try(BionicSession.Guard guard=BionicSession.acquire(getFilesDir())){
+     String backupLog=BionicSaveBackups.beforeLaunch(this);
+     if(backupLog!=null)android.util.Log.i("Shigeko",backupLog);
      BionicRuntimeInstaller.install(this);
      BionicAotPreparation.run(this,path,patches,token,(message,percent)->runOnUiThread(()->{
       if(isDestroyed()||isFinishing())return;
@@ -172,6 +174,7 @@ public final class BionicMainActivity extends Activity {
      String title=BionicSaveArchive.readTitle(new File(getSharedPreferences("iss",0).getString("game_dir","")));
      try(InputStream in=getContentResolver().openInputStream(uri)){
       if(in==null)throw new IOException(AppLanguage.text("Could not open the ZIP.", "Não foi possível abrir o ZIP."));
+      BionicSaveBackups.backup(this,"auto-before-import");
       int slots=BionicSaveArchive.importSaves(saves(),in,title);message=slots+(slots==1?AppLanguage.text(" save slot imported for "," salvamento importado para "):AppLanguage.text(" save slots imported for "," salvamentos importados para "))+title+".";
      }
     }else try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
