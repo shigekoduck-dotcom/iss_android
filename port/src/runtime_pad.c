@@ -26,6 +26,11 @@
 #include "iss_menu_state.h"
 #include <sys/stat.h>
 
+/* iss_pc's scripted benchmark routes live in its desktop pad code; Android has none, so the
+ * route clock always reads "no route" (~0u) and there is no benchmark image. */
+volatile uint32_t runtime_route_ms=~0u;
+unsigned char *runtime_bench_image;
+
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
 #define ERR_INVALID_HANDLE ((int32_t)0x80920003)
 #define ERR_ALREADY_OPENED ((int32_t)0x80920004)
