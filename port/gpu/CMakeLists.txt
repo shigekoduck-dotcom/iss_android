@@ -27,6 +27,16 @@ if (TLG_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT tlg_ipo_ok OUTPUT tlg_ipo_error)
     if (tlg_ipo_ok)
+        # ThinLTO on Android/Bionic (from ducvd89/Bloodborne-Android 2.4.1): full LTO of the GPU
+        # library takes minutes and gigabytes at the link; ThinLTO links in parallel and keeps
+        # most of the gain. ISS_ANDROID_FULL_LTO=ON restores full LTO.
+        option(ISS_ANDROID_FULL_LTO "Full (not thin) LTO on Android" OFF)
+        if (ISS_ANDROID_BIONIC AND NOT ISS_ANDROID_FULL_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            set(CMAKE_C_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_C_LINK_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_LINK_OPTIONS_IPO -flto=thin)
+        endif()
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     else()
         if (ISS_ANDROID_BIONIC)
