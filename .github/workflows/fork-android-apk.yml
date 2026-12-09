@@ -1,0 +1,125 @@
+name: Second Son Android APK (fork build)
+# Builds the same game-free runtime APK as iss-local-aot.yml, but works from a fork:
+# - the pinned input APKs (runtime base and AOT compiler) are downloaded from
+#   erickmendes22's public repositories with UPSTREAM_ARTIFACTS_TOKEN when set
+#   (a fine-grained token with public read access), else with this run's token;
+# - the APK is signed with this fork's own key (FORK_KEYSTORE_B64 + FORK_KEY_PASSWORD,
+#   alias "fork") or, without it, a throwaway key made for the run, and uploaded as an
+#   artifact instead of being encrypted for the upstream delivery certificate.
+# No game files are used: the game's native code is still built on the phone from your own copy.
+on:
+  workflow_dispatch:
+    inputs:
+      iss_run_id:
+        description: Run in erickmendes22/iss_android holding the runtime base APK
+        default: '41512987210'
+      iss_artifact:
+        description: Artifact name of the runtime base APK
+        default: iss-android-bionic-perf-apk-6fc684061cd3307c314ad9e0c37683bbb46f1645
+      shadow_run_id:
+        description: Run in erickmendes22/ShadowOfTheColossus-Android-Aot holding the AOT compiler APK
+        default: '45109431755'
+      shadow_artifact:
+        description: Artifact name of the AOT compiler APK
+        default: Shadow-of-the-Colossus-Daedalus-AOT-0.2.0-NGS2-AUDIO-UNSIGNED
+  pull_request:
+    branches: [feature/second-son-arm64-aot]
+  push:
+    branches: ['update/**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fork-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ISS_RUN_ID: ${{ inputs.iss_run_id || '41512987210' }}
+      ISS_ARTIFACT: ${{ inputs.iss_artifact || 'iss-android-bionic-perf-apk-6fc684061cd3307c314ad9e0c37683bbb46f1645' }}
+      SHADOW_RUN_ID: ${{ inputs.shadow_run_id || '45109431755' }}
+      SHADOW_ARTIFACT: ${{ inputs.shadow_artifact || 'Shadow-of-the-Colossus-Daedalus-AOT-0.2.0-NGS2-AUDIO-UNSIGNED' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout renderer dependencies
+        run: git submodule update --init --depth 1 -- port/gpu/third_party port/third_party/LibAtrac9
+      - name: Download pinned input APKs from the upstream repositories
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_ARTIFACTS_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          fetch() { # repo run name dir
+            mkdir -p "$4"
+            if ! gh run download "$2" -R "$1" -n "$3" -D "$4"; then
+              echo "::error::Could not download artifact '$3' from $1 run $2. It may have expired, or this token cannot read it. Set the UPSTREAM_ARTIFACTS_TOKEN secret (a token that can read public repositories), or start the workflow by hand with a newer run id and artifact name."
+              exit 1
+            fi
+          }
+          fetch erickmendes22/iss_android "$ISS_RUN_ID" "$ISS_ARTIFACT" inputs/iss
+          fetch erickmendes22/ShadowOfTheColossus-Android-Aot "$SHADOW_RUN_ID" "$SHADOW_ARTIFACT" inputs/shadow
+          ls -l inputs/iss inputs/shadow
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;29.0.14206865'
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: iss-headers
+          create-args: >-
+            cmake ninja pkg-config libboost-headers=1.92 glslang spirv-tools vulkan-memory-allocator magic_enum
+      - name: Build ISS GPU, native AOT CPU and game loader from source
+        shell: bash -el {0}
+        run: |
+          set -euo pipefail
+          export ISS_NDK="$ANDROID_HOME/ndk/29.0.14206865" ISS_JOBS=3 ISS_BIONIC_HEADERS="$CONDA_PREFIX"
+          bash ci/setup-deps.sh "$CONDA_PREFIX"
+          bash tools/android/bionic/build_deps.sh
+          bash tools/android/bionic/build_native_runtime.sh --compile-only
+          bash tools/android/bionic/build_gpu.sh
+          git init -q out/bb-source
+          git -C out/bb-source fetch -q --depth=1 https://github.com/ducvd89/Bloodborne-Android.git b6d4cfb6972c84d4029f54765406ec143df3c30e
+          git -C out/bb-source checkout -q FETCH_HEAD
+          ISS_AOT_UPSTREAM="$PWD/out/bb-source" bash tools/android/aot/build_native_cpu.sh
+          bash tools/android/bionic/build_native_runtime.sh
+          "$ISS_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/bionic/lib/*.so out/bionic/bin/iss-probe
+      - name: Assemble the APK from current sources
+        run: |
+          set -euo pipefail
+          python3 tools/android/aot/stage_ci.py inputs/iss/*.apk inputs/shadow/*.apk
+          bash tools/android/aot/assemble_ci.sh
+      - name: Sign with the fork's key
+        env:
+          FORK_KEYSTORE_B64: ${{ secrets.FORK_KEYSTORE_B64 }}
+          FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          umask 077
+          key="$RUNNER_TEMP/fork.jks"
+          trap 'rm -f "$key"' EXIT
+          if [[ -n "${FORK_KEYSTORE_B64:-}" ]]; then
+            printf '%s' "$FORK_KEYSTORE_B64" | base64 -d >"$key"
+            pass="$FORK_KEY_PASSWORD"
+            echo "Signed with the fork's stored key: later builds install over this one." >>"$GITHUB_STEP_SUMMARY"
+          else
+            pass="$(openssl rand -hex 16)"
+            keytool -genkeypair -alias fork -keyalg RSA -keysize 3072 -validity 3650 \
+              -keystore "$key" -storepass "$pass" -keypass "$pass" -dname CN=iss-android-fork -noprompt
+            echo "Signed with a throwaway key: uninstall the previous build before installing this one. Add FORK_KEYSTORE_B64 and FORK_KEY_PASSWORD secrets (alias fork) for in-place updates." >>"$GITHUB_STEP_SUMMARY"
+          fi
+          export FORK_PASS="$pass"
+          "$bt/apksigner" sign --ks "$key" --ks-key-alias fork --ks-pass env:FORK_PASS \
+            --alignment-preserved true --out out/aot-apk/iss-android-fork.apk out/aot-apk/request.apk
+          "$bt/apksigner" verify --verbose out/aot-apk/iss-android-fork.apk
+          sha256sum out/aot-apk/iss-android-fork.apk | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iss-android-fork-${{ github.sha }}
+          path: out/aot-apk/iss-android-fork.apk
+          if-no-files-found: error
+          retention-days: 14
