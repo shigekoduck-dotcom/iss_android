@@ -57,6 +57,12 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   frame=new FrameLayout(this);frame.setBackgroundColor(0xff000000);
   surface=new SurfaceView(this);frame.addView(surface);
   updateDisplayRate();
+  // Cooler running: steady sustainable clocks instead of bursts that end in thermal throttling.
+  try{
+   android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+   boolean cool=getSharedPreferences("iss",0).getBoolean("cooler_running",false);
+   if(cool&&pm!=null&&pm.isSustainedPerformanceModeSupported())getWindow().setSustainedPerformanceMode(true);
+  }catch(Exception ignored){}
   controller=new TouchControllerOverlay(this,pad,false);frame.addView(controller);
   status=new TextView(this);status.setText(AppLanguage.text("AOT ready. Waiting for the first frame…","AOT pronto. Aguardando o primeiro quadro…"));
   status.setGravity(Gravity.CENTER);status.setTextColor(0xffe0c891);status.setTextSize(18);

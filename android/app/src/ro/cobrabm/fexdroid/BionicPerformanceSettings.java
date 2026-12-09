@@ -20,7 +20,22 @@ final class BionicPerformanceSettings {
    env.put("TLG_DRIVER_CACHE_MAX_MB","256");
    if(!"0".equals(env.get("ISS_VMA_BLOCK_MB")))env.put("ISS_VMA_BLOCK_MB","32");
   }
-  env.put("ISS_FAST_CORES",p.getBoolean("fast_cores",false)?"1":"0");
+  boolean cool=p.getBoolean("cooler_running",false);
+  env.put("ISS_FAST_CORES",!cool&&p.getBoolean("fast_cores",false)?"1":"0");
+  if(cool){
+   // Sleep instead of spinning while the GPU threads wait for work, and keep Android's
+   // normal timer slack so short game sleeps are batched instead of waking a core each time.
+   env.put("TLG_PIPE_SPIN_US","0");
+   env.put("TLG_PIPE_RING_SLEEP","1");
+   env.put("TLG_SHORT_SLEEP_SLACK","0");
+  }
+  if(p.getBoolean("shader_prebuild",false)){
+   // Build every pipeline saved by earlier sessions behind a loading screen, in parallel,
+   // before the first frame, instead of while playing.
+   env.put("TLG_BACKGROUND_WARMUP","0");
+   env.put("TLG_PARALLEL_WARMUP","1");
+  }
+  env.put("TLG_ASYNC_SHADERS",p.getBoolean("async_shaders",false)?"1":"0");
  }
  static synchronized void write(Activity a)throws IOException{
   SharedPreferences p=a.getSharedPreferences("iss",0);File dir=new File(a.getFilesDir(),"issport");dir.mkdirs();File tmp=new File(dir,"performance.state.tmp");
@@ -39,11 +54,18 @@ final class BionicPerformanceSettings {
   TextView ramNote=new TextView(a);ramNote.setText(AppLanguage.text("Uses less memory for GPU buffers and compiles one shader at a time. Helps phones with 8 to 12 GB of RAM avoid being closed by Android; new areas may stutter a little more while shaders build. Applies on next game start.","Usa menos memória em buffers da GPU e compila um shader por vez. Ajuda celulares com 8 a 12 GB de RAM a não serem fechados pelo Android; áreas novas podem travar um pouco mais enquanto os shaders compilam. Vale no próximo início do jogo."));content.addView(ramNote);
   Switch fastCores=new Switch(a);fastCores.setText(AppLanguage.text("Fast cores","Núcleos rápidos"));fastCores.setChecked(p.getBoolean("fast_cores",false));content.addView(fastCores);
   TextView coreNote=new TextView(a);coreNote.setText(AppLanguage.text("Keeps the game off the phone's slow efficiency cores so the main threads always run on performance cores. Smoother frame pacing on most phones, but more heat and battery use. Applies on next game start.","Mantém o jogo fora dos núcleos lentos de eficiência, para as threads principais rodarem sempre nos núcleos de desempenho. Ritmo de quadros mais estável na maioria dos celulares, mas mais calor e consumo de bateria. Vale no próximo início do jogo."));content.addView(coreNote);
+  Switch cool=new Switch(a);cool.setText(AppLanguage.text("Cooler running","Funcionamento mais frio"));cool.setChecked(p.getBoolean("cooler_running",false));content.addView(cool);
+  TextView coolNote=new TextView(a);coolNote.setText(AppLanguage.text("Lets the game's GPU threads sleep instead of spinning while they wait, turns off Fast cores and asks Android for sustained performance (steady clocks instead of bursts). Runs cooler and longer before throttling; peak FPS may drop a little. A lower FPS limit (30, 40 or 45) helps the most.","Deixa as threads de GPU dormirem em vez de girar enquanto esperam, desliga Núcleos rápidos e pede ao Android desempenho sustentado (clocks estáveis em vez de picos). Esquenta menos e demora mais para reduzir o clock; o FPS máximo pode cair um pouco. Um limite de FPS menor (30, 40 ou 45) ajuda mais."));content.addView(coolNote);
+  TextView shaderTitle=new TextView(a);shaderTitle.setText(AppLanguage.text("Shaders","Shaders"));shaderTitle.setTextSize(18);shaderTitle.setPadding(0,pad,0,8);content.addView(shaderTitle);
+  Switch prebuild=new Switch(a);prebuild.setText(AppLanguage.text("Build saved shaders before starting","Compilar shaders salvos antes de iniciar"));prebuild.setChecked(p.getBoolean("shader_prebuild",false));content.addView(prebuild);
+  TextView prebuildNote=new TextView(a);prebuildNote.setText(AppLanguage.text("Every shader the game used in earlier sessions is built behind a loading screen before the first frame, so areas you have visited do not stutter. Starting takes longer. Shaders the game has never used still build while playing.","Todo shader usado em sessões anteriores é compilado numa tela de carregamento antes do primeiro quadro, então áreas já visitadas não travam. O início demora mais. Shaders nunca usados ainda compilam durante o jogo."));content.addView(prebuildNote);
+  Switch async=new Switch(a);async.setText(AppLanguage.text("Compile new shaders in the background","Compilar shaders novos em segundo plano"));async.setChecked(p.getBoolean("async_shaders",false));content.addView(async);
+  TextView asyncNote=new TextView(a);asyncNote.setText(AppLanguage.text("A new shader no longer freezes the frame: what uses it appears a moment later instead. Removes most remaining hitches.","Um shader novo não congela mais o quadro: o que o usa aparece um instante depois. Remove a maioria das travadas restantes."));content.addView(asyncNote);
   TextView title=new TextView(a);title.setText(AppLanguage.text("FPS limit", "Limite de FPS"));title.setTextSize(18);title.setPadding(0,pad,0,8);content.addView(title);
   RadioGroup rates=new RadioGroup(a);for(int n:LIMITS){RadioButton b=new RadioButton(a);b.setId(android.view.View.generateViewId());b.setTag(n);b.setText(n+" FPS");rates.addView(b);if(n==limit(p))rates.check(b.getId());}content.addView(rates);
   TextView note=new TextView(a);note.setText(AppLanguage.text("This limits real game frames. Bloodframe multiplies the output. With VSync off, output does not throttle the game to the display refresh rate; visible frames still depend on the screen.", "O limite vale para quadros reais. Bloodframe multiplica a saída. Com VSync desligado, a saída não limita o jogo à frequência da tela; os quadros visíveis ainda dependem da tela."));content.addView(note);
   ScrollView scroll=new ScrollView(a);scroll.addView(content);
   AlertDialog dialog=new AlertDialog.Builder(a).setTitle(AppLanguage.text("Performance", "Desempenho")).setView(scroll).setNegativeButton(AppLanguage.text("Cancel", "Cancelar"),null).setPositiveButton(AppLanguage.text("Apply", "Aplicar"),null).create();
-  dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{int value=(Integer)rates.findViewById(rates.getCheckedRadioButtonId()).getTag();int old=limit(p);boolean oldQuality=p.getBoolean("auto_quality",false);boolean oldSync=p.getBoolean("vsync",true);p.edit().putBoolean("ram_saver",ramSaver.isChecked()).putBoolean("fast_cores",fastCores.isChecked()).putBoolean("auto_quality",quality.isChecked()).putInt("fps_limit",value).putBoolean("vsync",sync.isChecked()).commit();try{write(a);if(a instanceof BionicGameActivity)((BionicGameActivity)a).updateDisplayRate();if(updated!=null)updated.run();dialog.dismiss();}catch(IOException e){p.edit().putBoolean("auto_quality",oldQuality).putInt("fps_limit",old).putBoolean("vsync",oldSync).commit();note.setText(e.getMessage());}}));dialog.show();
+  dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{int value=(Integer)rates.findViewById(rates.getCheckedRadioButtonId()).getTag();int old=limit(p);boolean oldQuality=p.getBoolean("auto_quality",false);boolean oldSync=p.getBoolean("vsync",true);p.edit().putBoolean("cooler_running",cool.isChecked()).putBoolean("shader_prebuild",prebuild.isChecked()).putBoolean("async_shaders",async.isChecked()).putBoolean("ram_saver",ramSaver.isChecked()).putBoolean("fast_cores",fastCores.isChecked()).putBoolean("auto_quality",quality.isChecked()).putInt("fps_limit",value).putBoolean("vsync",sync.isChecked()).commit();try{write(a);if(a instanceof BionicGameActivity)((BionicGameActivity)a).updateDisplayRate();if(updated!=null)updated.run();dialog.dismiss();}catch(IOException e){p.edit().putBoolean("auto_quality",oldQuality).putInt("fps_limit",old).putBoolean("vsync",oldSync).commit();note.setText(e.getMessage());}}));dialog.show();
  }
 }
