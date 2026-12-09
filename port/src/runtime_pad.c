@@ -654,7 +654,9 @@ static uint32_t sample_mouse(PadData *d, bool aiming_can, const bool *k) {
     load_pad_mode();
     if (!was_captured) { m.dx=m.dy=0; was_captured=true; } /* motion from before the game read the pad */
     ++mouse_samples;
-    const MouseStickParams p={in.sensitivity,in.smoothing,in.accel,in.deadzone,in.invert_y};
+    /* iss_pc removed the smoothing/accel/deadzone preferences (d691092); the Android
+     * mouse stick keeps their old defaults. */
+    const MouseStickParams p={in.sensitivity,0.5f,0.0f,0.1f,in.invert_y};
     const uint32_t raw=m.held|m.pressed;
     /* Touchpad mode: the mode key (a keyboard key or a mouse button). */
     bool key_down=false;
