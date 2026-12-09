@@ -457,7 +457,7 @@ private:
     void RegisterImage(ImageId image);
 
     /// Unregister image from the page table
-    void UnregisterImage(ImageId image);
+    void UnregisterImage(ImageId image,unsigned perf_reason=0);
 
     /// Track CPU reads and writes for image
     void TrackImage(ImageId image_id);
@@ -477,12 +477,12 @@ private:
     /// Touch the image in the LRU cache.
     void TouchImage(const Image& image);
 
-    void FreeImage(ImageId image_id) {
+    void FreeImage(ImageId image_id,unsigned perf_reason=0) {
         const auto& image = slot_images[image_id];
         ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                          ReadbackSource::ImageFree);
         UntrackImage(image_id);
-        UnregisterImage(image_id);
+        UnregisterImage(image_id,perf_reason);
         DeleteImage(image_id);
     }
 
@@ -504,6 +504,7 @@ private:
     std::unordered_set<ImageId> download_images;
     /// tlg: !download_images.empty(), stored under download_images_mutex. ProcessDownloadImages
     /// runs at every fence and skips both locks when nothing is queued or pending.
+    std::atomic<bool> has_download_images{false};
     u64 total_used_memory = 0;
     u64 gc_evictions = 0, gc_downloads = 0; ///< tlg: pressure report
     std::chrono::steady_clock::time_point gc_report_time{};

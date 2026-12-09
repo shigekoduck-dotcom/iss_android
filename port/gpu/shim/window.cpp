@@ -39,9 +39,9 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title) : width{width_}
     {
         const char* app_name = std::getenv("TLG_APP_NAME");
         const char* app_id = std::getenv("TLG_APP_ID");
-        SDL_SetAppMetadata(app_name && *app_name ? app_name : "The Last Guardian", nullptr,
-                           app_id && *app_id ? app_id : "tlg-pc");
-        SDL_SetHint(SDL_HINT_APP_ID, app_id && *app_id ? app_id : "tlg-pc");
+        SDL_SetAppMetadata(app_name && *app_name ? app_name : "inFAMOUS Second Son", nullptr,
+                           app_id && *app_id ? app_id : "infamous-pc");
+        SDL_SetHint(SDL_HINT_APP_ID, app_id && *app_id ? app_id : "infamous-pc");
     }
     // Gamepads are sampled by runtime_pad.c; their events are pumped here with the window's.
     const char* ai=std::getenv("TLG_ANDROID_INPUT");
@@ -354,6 +354,16 @@ bool WindowSDL::PollEvents() {
             text_active = false;
             SDL_StopTextInput(window);
             UpdateTextTitle();
+            continue;
+        }
+        // Alt+Enter: windowed <-> borderless, kept in the settings like the menu's choice. Before
+        // the overlay (2026-11-29): its menu and dialogs took the key and the switch did nothing.
+        if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT) &&
+            (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+            if (!event.key.repeat) {
+                auto& mode = TlgSettings::Get().display_mode;
+                mode = mode == TlgGraphics::Windowed ? TlgGraphics::Borderless : TlgGraphics::Windowed;
+            }
             continue;
         }
         if (TlgOverlay::HandleEvent(event) || HandleMouse(event)) {

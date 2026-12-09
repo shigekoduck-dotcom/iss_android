@@ -142,6 +142,11 @@ public:
         return features.occlusionQueryPrecise;
     }
 
+    /// tlg: host memory may be imported (TLG_UNIFIED_MEMORY).
+    bool HasExternalMemoryHost() const {
+        return external_memory_host;
+    }
+
     /// tlg: queries may be reset from the host (vkResetQueryPool).
     bool IsHostQueryResetSupported() const {
         return vk12_features.hostQueryReset;
@@ -264,6 +269,38 @@ public:
     /// Returns true if the subgroup size can be set to match guest subgroup size
     bool IsSubgroupSize64Supported() const {
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
+    }
+
+    /// tlg: the stages the driver accepts a required subgroup size on
+    /// (VkPhysicalDeviceSubgroupSizeControlProperties::requiredSubgroupSizeStages).
+    vk::ShaderStageFlags RequiredSubgroupSizeStages() const {
+        return vk13_props.requiredSubgroupSizeStages;
+    }
+
+    /// tlg: subgroup size control bounds, for the start-up line.
+    u32 MinSubgroupSize() const {
+        return vk13_props.minSubgroupSize;
+    }
+    u32 MaxSubgroupSize() const {
+        return vk13_props.maxSubgroupSize;
+    }
+
+    /// tlg: true when this stage may be created with a required subgroup size of 64: the feature
+    /// must be on, the device must support 64 lanes, and the stage must be listed in
+    /// requiredSubgroupSizeStages (VUID-VkPipelineShaderStageCreateInfo-pNext-02755: otherwise
+    /// attaching the pNext chain is invalid).
+    bool IsRequiredSubgroupSize64ValidFor(vk::ShaderStageFlagBits stage) const {
+        return IsSubgroupSize64Supported() && bool(vk13_props.requiredSubgroupSizeStages & stage);
+    }
+
+    /// tlg: the subgroup size a compute pipeline runs at: 64 when the driver takes a required size
+    /// for compute (vk_compute_pipeline.cpp), else the device default. The wave64 lowering reads
+    /// this size (lower_wave64_pass.cpp, shared_memory_barrier_pass.cpp: both compute-only), so it
+    /// must be the size the pipeline is created with, not the device's default one.
+    u32 ComputeSubgroupSize() const {
+        return IsRequiredSubgroupSize64ValidFor(vk::ShaderStageFlagBits::eCompute)
+                   ? 64u
+                   : vk11_props.subgroupSize;
     }
 
     /// tlg: true if creating a pipeline can be told to fail instead of compiling it
@@ -619,6 +656,7 @@ private:
     bool compute_shader_derivatives{};
     bool mixed_float_dot_product{}; // tlg: VK_VALVE_shader_mixed_float_dot_product (FSR 4.1.1)
     bool supports_memory_budget{};
+    bool external_memory_host{}; ///< tlg
     bool pageable_device_local_memory{};
     bool supports_block_texel_view{};
     u64 total_memory_budget{};

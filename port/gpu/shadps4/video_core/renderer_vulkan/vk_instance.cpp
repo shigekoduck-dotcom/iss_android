@@ -23,6 +23,7 @@
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_amd_paths.h"
 #include "video_core/renderer_vulkan/vk_dlss.h"
+#include "video_core/buffer_cache/unified_memory.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
@@ -230,8 +231,11 @@ std::string Instance::GetDriverVersionName() {
 
 namespace {
 bool PipelineBinaryCacheRequested() {
+    // tlg: off by default (2026-10-17): restoring a VK_KHR_pipeline_binary ends the game on the
+    // NVIDIA 595 driver, and the launcher already sets ISS_PIPELINE_BINARIES=0.
+    // TLG_PIPELINE_BINARIES=1 (ISS_PIPELINE_BINARIES in the launcher) turns it back on.
     const char* setting = std::getenv("TLG_PIPELINE_BINARIES");
-    return !setting || *setting != '0';
+    return setting && (*setting == '1' || *setting == 'y' || *setting == 't');
 }
 }
 
@@ -462,6 +466,9 @@ bool Instance::CreateDevice() {
         }
     }
     supports_memory_budget = add_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    // tlg: TLG_UNIFIED_MEMORY imports guest memory into the GPU (buffer_cache/unified_memory.h).
+    external_memory_host =
+        VideoCore::Unified::Enabled() && add_extension(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     // tlg: from shadPS4-Infamous-FixBuild e35e04dc. Lets the driver move device memory out to
     // system memory instead of failing an allocation when the card is full.
     const bool memory_priority = add_extension(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);

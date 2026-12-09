@@ -1,3 +1,4 @@
+#include "tlg_perf_trace.h"
 #include "tlg_write_log.h"
 // tlg: glue between the C loader and the vendored shadPS4 video core.
 #include "tlg_overlay.h"
@@ -45,7 +46,9 @@ int runtime_memory_is_mapped(uintptr_t address, uint64_t size);
 int runtime_memory_write_backing(uintptr_t address, const void* data, uint64_t size);
 int runtime_memory_write_backing_cpu(uintptr_t address, const void* data, uint64_t size);
 int runtime_memory_cpu_write_can_queue(void);
+int runtime_memory_fill_backing(uintptr_t address, int value, uint64_t size);
 int runtime_memory_read_backing(uintptr_t address, void* data, uint64_t size);
+void* runtime_memory_backing_view(uintptr_t address, uint64_t size);
 uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size);
 int runtime_memory_region(uintptr_t address, uintptr_t* start, uintptr_t* end, int* mapped);
 void runtime_memory_gpu_protect(uintptr_t address, uint64_t size, int read, int write);
@@ -161,6 +164,25 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
 bool MemoryManager::TryCpuWriteBacking(void* address, const void* data, u64 size) {
     return runtime_memory_write_backing_cpu(reinterpret_cast<uintptr_t>(address), data, size) != 0;
 }
+void* MemoryManager::BackingView(VAddr address, u64 size) {
+    return runtime_memory_backing_view(address, size);
+}
+bool MemoryManager::FillBacking(void* address, int fill, u64 size) {
+    // The write log keeps only the first bytes of a write; the pattern stands in for the fill
+    // byte (Record reads at most the first 64 of them, and only 8 for writes over 64 bytes).
+    std::uint8_t pattern[64];
+    std::memset(pattern, fill, sizeof(pattern));
+    TlgWriteLog::Note(reinterpret_cast<uintptr_t>(address), pattern, size, TlgWriteLog::Backing);
+    const bool written =
+        runtime_memory_fill_backing(reinterpret_cast<uintptr_t>(address), fill, size) != 0;
+    // tlg (gow3_pc #331): the write skipped page tracking, so textures over it must reload; as
+    // in TryWriteBacking, small writes cannot hold texels and are left out.
+    if (written && rasterizer && size > 8) {
+        rasterizer->GetTextureCache().NoteBackingWrite(reinterpret_cast<VAddr>(address), size);
+    }
+    return written;
+}
+
 void AddressSpace::Protect(VAddr virtual_addr, u64 size, MemoryPermission perms) {
     TlgStats::Timer timer{TlgStats::t_protect};
     const u64 pages = (size + 4095) / 4096;
@@ -295,6 +317,7 @@ extern "C" void tlggpu_init_headless(const TlgGpuConfig* config) {
 #else
     if (config->user_dir) setenv("TLG_GPU_USER_DIR", config->user_dir, 0);
 #endif
+    TlgPerf::InitFromEnvironment();
     Core::Emulator::FillElfInfo(*config);
 }
 
@@ -321,8 +344,9 @@ extern "C" int tlggpu_init(const TlgGpuConfig* config) {
 #else
     if (config->user_dir) setenv("TLG_GPU_USER_DIR", config->user_dir, 0);
 #endif
+    TlgPerf::InitFromEnvironment();
     Core::Emulator::FillElfInfo(*config);
-    const std::string title = config->title ? config->title : "God of War III";
+    const std::string title = config->title ? config->title : "inFAMOUS Second Son";
     const s32 width = config->width, height = config->height;
     g_window_thread = std::thread([title, width, height] {
         Common::SetCurrentThreadName("tlg:window");
@@ -339,6 +363,7 @@ extern "C" int tlggpu_init(const TlgGpuConfig* config) {
         LOG_INFO(Frontend, "Window closed by user");
         runtime_report();
         std::fflush(stdout);
+        TlgPerf::Stop(); // _Exit bypasses atexit; finish diagnostics on normal window close.
         std::_Exit(0);
     });
     g_window_thread.detach();
@@ -388,6 +413,16 @@ extern "C" int tlggpu_handle_fault(void* ucontext, void* address) {
 extern "C" void tlggpu_set_wait_hooks(TlgGpuWaitBegin begin, TlgGpuWaitEnd end) {
     TlgFreeze::end_hook.store(end);
     TlgFreeze::begin_hook.store(begin);
+}
+
+namespace TlgGuestImage {
+std::atomic<uintptr_t> base{0};
+std::atomic<uint64_t> size{0};
+} // namespace TlgGuestImage
+
+extern "C" void tlggpu_set_guest_image(uintptr_t base, uint64_t size) {
+    TlgGuestImage::size.store(size);
+    TlgGuestImage::base.store(base);
 }
 
 extern "C" void tlggpu_note_open(const char* guest_path) {
@@ -441,6 +476,10 @@ extern "C" uint64_t tlggpu_iss_camera_read_set(TlgIssCameraSet* samples) {
     std::lock_guard lock{iss_camera_mutex};
     *samples = iss_camera_bank.Read();
     return samples->sequence;
+}
+
+extern "C" uint64_t tlggpu_total_draws(void) {
+    return TlgStats::draws.load(std::memory_order_relaxed);
 }
 
 extern "C" unsigned tlggpu_symbol_count(void) {
@@ -535,19 +574,26 @@ extern "C" void tlggpu_overlay_notice(const char* text, float seconds) {
     TlgOverlay::Notice(text ? text : "", seconds);
 }
 
+extern "C" void tlggpu_bench_status(int state, float progress, const char* scene, const char* title) {
+    TlgOverlay::SetBench(state, progress, scene ? scene : "", title ? title : "");
+}
+
 extern "C" int tlggpu_overlay_captures_input(void) {
     return TlgOverlay::CapturesInput() ? 1 : 0;
 }
+
+// The power wheel's cutscene screenshot diagnostic (ISS_CUTSCENE_SHOT) is a renderer v2 feature; the
+// classic renderer has no screenshot path, so the request does nothing here (Windows needs the symbol).
+extern "C" void tlggpu_request_screenshot(void) {}
 
 extern "C" void tlggpu_input_settings(TlgGpuInputSettings* out) {
     const auto& s = TlgSettings::Get();
     out->mouse_enabled = s.mouse_enabled ? 1 : 0;
     out->invert_y = s.mouse_invert_y ? 1 : 0;
+    out->rumble = s.rumble ? 1 : 0;
     out->sensitivity = s.mouse_sensitivity;
-    out->smoothing = s.mouse_smoothing;
-    out->accel = s.mouse_accel;
-    out->deadzone = s.mouse_deadzone;
     std::snprintf(out->key_map, sizeof(out->key_map), "%s", s.key_map.c_str());
+    std::snprintf(out->key_binds, sizeof(out->key_binds), "%s", TlgSettings::KeyBinds().c_str());
 }
 
 extern "C" void tlggpu_mouse_pad_hud(int active, float x, float y, int touching, int clicking) {

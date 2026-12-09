@@ -14,6 +14,9 @@
 #include <cstdlib>
 #include "tlg_threads.h"
 #include "iss_bionic_perf.h"
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 #include <array>
 #include <atomic>
@@ -112,6 +115,12 @@ public:
     std::array<u64, NumReasons> drains_by_reason{};
     std::array<u64, NumReasons> cycles_by_reason{};
 
+    /// tlg: where the asynchronous compute queues spend stage A, by step (TLG_DCB_STATS): a PM4
+    /// opcode of the ACB, or ReasonCommands for the ProcessCommands call before each packet. The
+    /// drain of each packet is counted apart, in cycles_by_reason[ReasonCompute].
+    std::array<u64, NumReasons> compute_cycles{};
+    std::array<u64, NumReasons> compute_packets{};
+
     /// Stage A: waits until stage B has run every committed packet.
     void Drain(u32 reason = ReasonRasterizer) {
         if (consumed.load(std::memory_order_acquire) == head) {
@@ -154,9 +163,17 @@ public:
     }
 
     /// Statistics (stage A): packets, drains that had to wait, cycles waited, cycles stage B
-    /// spent running packets.
-    u64 packets = 0, drains = 0, drain_cycles = 0;
+    /// spent running packets, ring-full waits and their cycles.
+    u64 packets = 0, drains = 0, drain_cycles = 0, ring_waits = 0, ring_wait_cycles = 0;
     std::atomic<u64> busy_cycles{0};
+    /// tlg: stage B spinning for a packet before it sleeps (counted on the recording thread,
+    /// read by the statistics; not part of busy_cycles, which is only the packet bodies).
+    std::atomic<u64> spin_cycles{0};
+    std::atomic<u64> sleeps{0};
+    /// tlg: the recording thread's CPU clock (Linux) / thread id (Windows), for the frame
+    /// statistics (as TlgStats::gpu_thread_clock does for the command thread).
+    std::atomic<int> cpu_clock{-1};
+    std::atomic<u32> cpu_tid{0};
 
 private:
     struct Header {
@@ -199,13 +216,53 @@ private:
     }
     /// Stage B, after advancing `consumed`.
     void NotifyDrain() {
-        if (drain_waiters.load(std::memory_order_seq_cst) != 0) {
+        if (drain_waiters.load(std::memory_order_seq_cst) != 0 ||
+            space_waiters.load(std::memory_order_seq_cst) != 0) {
             consumed.notify_all();
         }
     }
     void WaitForSpace(u64 at, u64 size) {
-        while (at + size - consumed.load(std::memory_order_acquire) > Capacity) {
-            Common::HostPause();
+        if (at + size - consumed.load(std::memory_order_acquire) <= Capacity) {
+            return;
+        }
+        // tlg: the ring holds 16 MB (many frames of packets): a full ring means stage B is far
+        // behind, so this wait is worth reporting (TLG_FRAME_STATS).
+        ++ring_waits;
+        const u64 start = Common::HostTicks();
+        for (u32 spins = 0; at + size - consumed.load(std::memory_order_acquire) > Capacity;
+             ++spins) {
+            if (spins < 4096) {
+                Common::HostPause();
+            } else if (RingSleep()) {
+                SleepUntilSpace(at + size);
+                break;
+            } else {
+                std::this_thread::yield();
+            }
+        }
+        ring_wait_cycles += Common::HostTicks() - start;
+    }
+
+    /// tlg: TLG_PIPE_RING_SLEEP=1 sleeps on `consumed` (as an outlived drain does) instead of
+    /// spinning; the yield loop above is what ships until this is measured.
+    static bool RingSleep() {
+        static const bool sleep = [] {
+            const char* env = std::getenv("TLG_PIPE_RING_SLEEP");
+            return env && *env == '1';
+        }();
+        return sleep;
+    }
+    void SleepUntilSpace(u64 end) {
+        while (end - consumed.load(std::memory_order_seq_cst) > Capacity) {
+            const u64 seen = consumed.load(std::memory_order_seq_cst);
+            if (end - seen <= Capacity) {
+                return;
+            }
+            space_waiters.fetch_add(1, std::memory_order_seq_cst);
+            if (consumed.load(std::memory_order_seq_cst) == seen) {
+                consumed.wait(seen, std::memory_order_seq_cst);
+            }
+            space_waiters.fetch_sub(1, std::memory_order_seq_cst);
         }
     }
 
@@ -214,21 +271,30 @@ private:
         Common::SetCurrentThreadName("tlg:DrawRec");
         on_stage_b = true;
         stage_b_tid.store(static_cast<u32>(gettid()), std::memory_order_release);
+#ifndef _WIN32
+        if (clockid_t clock; pthread_getcpuclockid(pthread_self(), &clock) == 0) {
+            cpu_clock.store(static_cast<int>(clock), std::memory_order_release);
+        }
+#else
+        cpu_tid.store(static_cast<u32>(GetCurrentThreadId()), std::memory_order_release);
+#endif
         u64 at = 0;
         while (true) {
             // Packets follow each other within microseconds while a frame is decoded: spin,
             // and sleep only after a longer pause (between frames).
             u64 available = published.load(std::memory_order_acquire);
             if (available == at) {
-                // With few hardware threads (Steam Deck: 8) a long spin takes time from the
-                // game's own threads. TLG_PIPE_SPIN_US overrides.
+                // With few cores (Steam Deck: 8 threads) a long spin takes time from the
+                // game's own threads; TLG_PHYS_CORES=1 counts physical cores instead of SMT
+                // threads here. TLG_PIPE_SPIN_US overrides.
                 static const auto spin_time = std::chrono::microseconds([] {
                     if (const char* env = std::getenv("TLG_PIPE_SPIN_US")) {
                         return std::max(0, std::atoi(env));
                     }
-                    return TlgThreads::Available() >= 12 ? 200 : 50;
+                    return TlgThreads::SizingCount() >= 12 ? 200 : 50;
                 }());
                 const auto spin_until = std::chrono::steady_clock::now() + spin_time;
+                const u64 spin_start = Common::HostTicks();
                 for (u32 spins = 1; available == at; ++spins) {
                     if (stop.stop_requested()) {
                         return;
@@ -239,12 +305,16 @@ private:
                         sleeping.store(true, std::memory_order_seq_cst);
                         if (published.load(std::memory_order_seq_cst) == at &&
                             !stop.stop_requested()) {
+                            sleeps.fetch_add(1, std::memory_order_relaxed);
                             wake.wait(seen, std::memory_order_seq_cst);
                         }
                         sleeping.store(false, std::memory_order_relaxed);
                     }
                     available = published.load(std::memory_order_acquire);
                 }
+                // tlg: how much of stage B is spent spinning for a packet (a core taken from
+                // the game's threads), reported as idle, not as work.
+                spin_cycles.fetch_add(Common::HostTicks() - spin_start, std::memory_order_relaxed);
             }
             const auto* header = reinterpret_cast<const Header*>(ring.get() + at % Capacity);
             if (header->size == 0) {
@@ -276,6 +346,7 @@ private:
     alignas(64) std::atomic<u64> consumed{0};
     alignas(64) std::atomic<u32> wake{0};
     alignas(64) std::atomic<u32> drain_waiters{0}; ///< stage A threads asleep in a drain
+    alignas(64) std::atomic<u32> space_waiters{0}; ///< stage A threads asleep waiting for room
     std::atomic<bool> sleeping{false};
     std::atomic<u32> stage_b_tid{0};
     std::jthread thread;

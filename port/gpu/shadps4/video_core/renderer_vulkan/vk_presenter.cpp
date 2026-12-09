@@ -53,6 +53,41 @@
 
 namespace Vulkan {
 
+// tlg: frame stats the presentation threads accumulate and driver.cpp prints (it declares
+// these): the frame-limit wait in PrepareFrame (the GPU falling behind), and the wait for a
+// free presentation frame in GetRenderFrame (the swapchain holding frames).
+std::atomic<u64> g_tlg_frames_ahead_wait_ns{0};
+std::atomic<u64> g_tlg_free_frame_wait_ns{0};
+/// tlg: the wait for the queue lock before presenting (other threads' submissions).
+std::atomic<u64> g_tlg_present_lock_wait_ns{0};
+
+/// tlg: takes the graphics queue lock for a present and counts the wait (TLG_FRAME_STATS).
+static std::unique_lock<std::mutex> LockQueueForPresent() {
+    const auto wait_start = std::chrono::steady_clock::now();
+    std::unique_lock<std::mutex> lock{Scheduler::submit_mutex};
+    g_tlg_present_lock_wait_ns.fetch_add(
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - wait_start)
+                             .count()),
+        std::memory_order_relaxed);
+    return lock;
+}
+
+/// tlg: TLG_PRESENT_SKIP_CLEAR=0 clears the whole swapchain image before the blit again, and
+/// filters the blit linearly, as before. Default on: the clear only runs when the blit leaves
+/// part of the swapchain image untouched (letterbox bars).
+static bool SkipPresentClear() {
+    static const bool skip = [] {
+        const char* env = std::getenv("TLG_PRESENT_SKIP_CLEAR");
+        const bool on = !(env && env[0] == '0');
+        if (!on) {
+            std::printf("GPU: present clears the whole swapchain image (TLG_PRESENT_SKIP_CLEAR=0)\n");
+        }
+        return on;
+    }();
+    return skip;
+}
+
 bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
     return static_cast<bool>(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitDst);
@@ -132,14 +167,6 @@ static vk::Rect2D FitImage(s32 frame_width, s32 frame_height, s32 swapchain_widt
 
     return MakeImageBlit(frame_width, frame_height, dst_rect.extent.width, dst_rect.extent.height,
                          dst_rect.offset.x, dst_rect.offset.y);
-}
-
-static bool SkipPresentClear() {
-    static const bool skip = [] {
-        const char* env = std::getenv("TLG_PRESENT_SKIP_CLEAR");
-        return !(env && env[0] == '0');
-    }();
-    return skip;
 }
 
 // Clear letterbox bars on every acquired image, including recycled AHB images.
@@ -234,7 +261,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         }
     }
 
-    const bool binary_cache = EmulatorSettingsImpl::Flag("TLG_PIPELINE_BINARIES", true) &&
+    const bool binary_cache = EmulatorSettingsImpl::Flag("TLG_PIPELINE_BINARIES", false) &&
                               EmulatorSettings.IsPipelineCacheEnabled();
     const bool capture_only = EmulatorSettingsImpl::Flag("TLG_PIPELINE_BINARY_ISOLATED", false) &&
                               EmulatorSettingsImpl::Flag("TLG_PIPELINE_CAPTURE_ONLY", false);
@@ -677,7 +704,15 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             const u64 tick = recent_frame_ticks.front();
             recent_frame_ticks.pop_front();
             if (recent_frame_ticks.size() == frames_ahead) {
+                // tlg: this is the guest's frame boundary waiting for the GPU: the frame stats
+                // report how much of the flip interval it takes (TLG_FRAME_STATS).
+                const auto wait_start = std::chrono::steady_clock::now();
                 draw_scheduler.Wait(tick);
+                g_tlg_frames_ahead_wait_ns.fetch_add(
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - wait_start)
+                                         .count()),
+                    std::memory_order_relaxed);
             }
         }
     }
@@ -817,7 +852,7 @@ void Presenter::PresentLoadingFrame() {
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     present_scheduler.Flush(info);
     {
-        std::scoped_lock submit_lock{Scheduler::submit_mutex};
+        const auto submit_lock = LockQueueForPresent();
         swapchain.Present();
     }
     // A few frames a second during start-up: waiting keeps semaphores and the swapchain simple.
@@ -921,9 +956,20 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                 .subresourceRange = color_range,
             },
         };
+        // tlg: the fit rect covers the whole swapchain image when the window and the game share
+        // the aspect (the common case): the black clear then writes only pixels the blit
+        // overwrites, so it and its barrier are skipped. A blit that lands texel for texel is
+        // exact with nearest filtering (and cheaper) instead of linear.
+        const vk::Rect2D fit = FitImage(frame->width, frame->height, extent.width, extent.height);
+        const bool full = fit.offset.x == 0 && fit.offset.y == 0 &&
+                          fit.extent.width == extent.width && fit.extent.height == extent.height;
+        const bool one_to_one = fit.extent.width == u32(frame->width) &&
+                                fit.extent.height == u32(frame->height);
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
                                vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlagBits::eByRegion,
                                {}, {}, pre_barriers);
+        (void)full;
+        (void)one_to_one; // BlitPresentedFrame computes the same fit for every present path
         BlitPresentedFrame(cmdbuf, frame->image, swapchain_image, frame->width, frame->height,
                            extent, color_range);
 #ifdef ISS_ANDROID_BIONIC
@@ -990,11 +1036,14 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     scheduler.Flush(info);
 
     // Present to swapchain.
+    bool recreate = false;
     {
-        std::scoped_lock submit_lock{Scheduler::submit_mutex};
-        if (!swapchain.Present() && window.GetWidth() != 0 && window.GetHeight() != 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
-        }
+        const auto submit_lock = LockQueueForPresent();
+        recreate = !swapchain.Present() && window.GetWidth() != 0 && window.GetHeight() != 0;
+    }
+    if (recreate) {
+        // Out of date: rebuild outside the present lock (Create takes the queue lock itself).
+        swapchain.Recreate(window.GetWidth(), window.GetHeight());
     }
 
     free_frame();
@@ -1359,6 +1408,7 @@ Frame* Presenter::GetRenderFrame() {
     // Wait for free presentation frames
     Frame* frame;
     {
+        const auto wait_start = std::chrono::steady_clock::now();
         std::unique_lock lock{free_mutex};
         free_cv.wait(lock, [this] {
 #ifdef __ANDROID__
@@ -1368,6 +1418,13 @@ Frame* Presenter::GetRenderFrame() {
             return !free_queue.empty();
 #endif
         });
+        // tlg: every frame without a free slot is a frame the swapchain still holds: the frame
+        // stats report the wait (TLG_FRAME_STATS).
+        g_tlg_free_frame_wait_ns.fetch_add(
+            static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - wait_start)
+                                 .count()),
+            std::memory_order_relaxed);
         LOG_DEBUG(Render_Vulkan, "Got render frame, remaining {}", free_queue.size() - 1);
 
         // Take the frame from the queue
@@ -1384,6 +1441,7 @@ Frame* Presenter::GetRenderFrame() {
     };
 
     // Wait for the presentation to be finished so all frame resources are free
+    const auto fence_start = std::chrono::steady_clock::now();
     while (wait() != vk::Result::eSuccess) {
         ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
                    "Device lost during waiting for a frame");
@@ -1392,6 +1450,13 @@ Frame* Presenter::GetRenderFrame() {
             continue;
         }
     }
+    // tlg: waitForFences is untimed today; the frame stats show how long the fence of the
+    // frame being reused still took (TLG_FRAME_STATS).
+    g_tlg_free_frame_wait_ns.fetch_add(
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - fence_start)
+                             .count()),
+        std::memory_order_relaxed);
 
     if (frame->width != expected_frame_width || frame->height != expected_frame_height ||
         frame->is_hdr != swapchain.GetHDR()) {

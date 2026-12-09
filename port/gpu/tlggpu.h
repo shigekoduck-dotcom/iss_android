@@ -66,6 +66,8 @@ void tlggpu_save_toast(int kind);
 int tlggpu_overlay_captures_input(void);
 /* A short message at the top of the screen (any thread). */
 void tlggpu_overlay_notice(const char *text, float seconds);
+/* Benchmark panel: state 0 off, 1 running, 2 finished; progress 0..1. */
+void tlggpu_bench_status(int state, float progress, const char *scene, const char *title);
 /* Guest memcpy (src) / memset (src NULL, fill) into GPU-modified memory without a fault or a
  * GPU wait (TLG_WRITE_MERGE=1); 0: the caller writes normally. */
 int tlggpu_cpu_write(void *dst, const void *src, int fill, uint64_t size);
@@ -74,6 +76,9 @@ int tlggpu_cpu_write(void *dst, const void *src, int fill, uint64_t size);
 typedef void (*TlgGpuWaitBegin)(const char *kind, const void *object, const char *name, uintptr_t frame);
 typedef void (*TlgGpuWaitEnd)(void);
 void tlggpu_set_wait_hooks(TlgGpuWaitBegin begin, TlgGpuWaitEnd end);
+/* Where the eboot image is (eboot vaddr 0 at `base`): per-instruction fault policies
+ * (TLG_LAGGED_READS) name guest instructions by their offset in it. */
+void tlggpu_set_guest_image(uintptr_t base, uint64_t size);
 /* Flip requests from the game, flips handed to the presenter, presents done, vblank ticks,
  * page-protection faults being handled now and handled so far. */
 typedef struct { uint64_t submitted, shown, presented, vblanks, faults_in_progress, faults_handled; } TlgGpuFrameCounters;
@@ -105,6 +110,9 @@ void tlggpu_iss_camera_publish(const TlgIssCameraSnapshot *sample);
 uint64_t tlggpu_iss_camera_read(TlgIssCameraSnapshot *sample);
 /* Bounded, submission-owned camera candidates; the G-buffer chooses its owner. */
 uint64_t tlggpu_iss_camera_read_set(TlgIssCameraSet *samples);
+/* Draws recorded so far (gameplay detection for scripted routes, src/runtime_pad.c). */
+uint64_t tlggpu_total_draws(void);
+
 /* The game opened a file (guest path): feeds the region trace (TLG_REGION_TRACE=1, gpu/shim/tlg_region.h). */
 void tlggpu_note_open(const char *guest_path);
 /* The mouse, gathered by the window thread while the game has it (SDL relative mode: the window
@@ -122,8 +130,10 @@ void tlggpu_mouse_take(TlgGpuMouse *mouse);
  * tlg.ini key_map value, the TLG_KEY_MAP syntax (runtime_pad.c), read once at start. */
 typedef struct {
     int32_t mouse_enabled, invert_y;
-    float sensitivity, smoothing, accel, deadzone;
+    int32_t rumble;             /* controller vibration on (tlg.ini rumble, TLG_RUMBLE) */
+    float sensitivity;
     char key_map[512];
+    char key_binds[1024];       /* tlg.ini key_binds: the in-game bindings window (applied after key_map) */
 } TlgGpuInputSettings;
 void tlggpu_input_settings(TlgGpuInputSettings *settings);
 /* Touchpad mode of the mouse (runtime_pad.c): while active, a small touchpad with the virtual

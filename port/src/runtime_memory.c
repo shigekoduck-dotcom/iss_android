@@ -761,11 +761,16 @@ uint64_t runtime_disabled_optimizations;
  * point: a fault on that thread jumps back to it instead of terminating (probe.c). */
 __thread sigjmp_buf *runtime_fault_recover;
 static void *toggle_watcher(void *path) {
-    for (unsigned long long last=ULLONG_MAX;;) {
+    /* "Not read yet" is a separate flag, not a sentinel value: a sentinel makes the mask
+     * that equals it (all bits set, every optimization disabled) impossible to apply. */
+    unsigned long long last=0;
+    int read_once=0;
+    for (;;) {
         FILE *f=fopen(path,"r");
         unsigned long long value=0;
         if (f) { if (fscanf(f,"%llu",&value)!=1) value=0; fclose(f); }
-        if (value!=last) {
+        if (!read_once || value!=last) {
+            read_once=1;
             __atomic_store_n(&runtime_disabled_optimizations,(uint64_t)value,__ATOMIC_RELEASE);
             printf("Runtime: disabled optimizations mask=%llu\n",value);
             last=value;
@@ -837,6 +842,21 @@ int runtime_memory_write_backing_cpu(uintptr_t address, const void *data, uint64
     read_unlock();
     return ok;
 }
+/* Fills through the backing view (one walk of the VMAs, where a memset goes one chunk at a
+ * time); 0 when part of the range has no backing. */
+int runtime_memory_fill_backing(uintptr_t address, int value, uint64_t size) {
+    read_lock();
+    int ok=1;
+    for (uintptr_t at=address, end=address+size; at<end && ok;) {
+        size_t i=vma_index(at);
+        if (i==vma_count || vmas[i].start>at || vmas[i].kind==KIND_RESERVED) { ok=0; break; }
+        uint64_t n=(vmas[i].end<end ? vmas[i].end : end)-at;
+        memset(backing_base+vmas[i].phys+(at-vmas[i].start),value,n);
+        at+=n;
+    }
+    read_unlock();
+    return ok;
+}
 /* Reads through the backing view, bypassing GPU page protection; 0 when part of the range has no
  * backing (the caller then reads the guest address directly). GPU-internal threads use it so a
  * read of a page protected for readback (TLG_READBACKS=2) cannot fault into a readback that waits
@@ -854,6 +874,41 @@ int runtime_memory_read_backing(uintptr_t address, void *data, uint64_t size) {
     read_unlock();
     return ok;
 }
+/* tlg: TLG_UNIFIED_MEMORY: the backing view of [address,address+size) when it is direct memory
+ * with contiguous physical pages (one mapping, possibly split by protections), else NULL. The
+ * GPU imports it and reads and writes the guest's bytes in place. */
+void *runtime_memory_backing_view(uintptr_t address, uint64_t size) {
+    read_lock();
+    unsigned char *view=NULL;
+    uint64_t phys=0;
+    int ok=size!=0;
+    for (uintptr_t at=address, end=address+size; at<end && ok;) {
+        size_t i=vma_index(at);
+        if (i==vma_count || vmas[i].start>at || vmas[i].kind!=KIND_DIRECT) { ok=0; break; }
+        uint64_t here=vmas[i].phys+(at-vmas[i].start);
+        if (at==address) phys=here; else if (here!=phys+(at-address)) { ok=0; break; }
+        at=vmas[i].end<end ? vmas[i].end : end;
+    }
+    if (ok) view=backing_base+phys;
+    read_unlock();
+    return view;
+}
+/* tlg: renderer v2's host interface (gpu_v2): direct mappings with their backing
+ * view, the mapping table's generation, and a shared hold on the table while it publishes. */
+void runtime_memory_visit(void (*visit)(uint64_t address, uint64_t size, uint8_t *backing)) {
+    read_lock();
+    size_t n=vma_count;
+    Vma *copy=malloc((n ? n : 1)*sizeof(Vma));
+    if (copy) memcpy(copy,vmas,n*sizeof(Vma));
+    read_unlock();
+    if (!copy) return;
+    for (size_t i=0;i<n;++i)
+        if (copy[i].kind==KIND_DIRECT) visit(copy[i].start,copy[i].end-copy[i].start,backing_base+copy[i].phys);
+    free(copy);
+}
+uint64_t runtime_memory_epoch(void) { return __atomic_load_n(&table_generation,__ATOMIC_ACQUIRE); }
+uint64_t runtime_memory_lock_shared(void) { read_lock(); return __atomic_load_n(&table_generation,__ATOMIC_ACQUIRE); }
+void runtime_memory_unlock_shared(void) { read_unlock(); }
 /* Per-thread cache of recently found regions for the GPU's per-draw queries:
  * entries hold for as long as the table generation they were read at. */
 typedef struct { uint64_t generation; uintptr_t start, end; int kind; } CachedRegion;

@@ -30,6 +30,10 @@ inline bool AlwaysOn() {
 /// inFAMOUS Second Son (CUSA00223 EU/US disc, CUSA00004 US digital): the LDS barrier fixes are
 /// aimed at its GPU particle smoke (iss_pc #7) and stay off for the other games until tested.
 inline bool InfamousDefault() {
+    // No game loaded (the GPU library tests, tools): not inFAMOUS.
+    if (!Common::ElfInfo::Instance().IsInitialized()) {
+        return false;
+    }
     const std::string_view serial = Common::ElfInfo::Instance().GameSerial();
     return serial == "CUSA00223" || serial == "CUSA00004";
 }
@@ -91,9 +95,10 @@ inline bool ReadFirstLaneAll() {
 /// Compute shaders read the stride of a buffer from the V# the dispatch binds (its dword 1 in the
 /// flattened user data) instead of compiling it in, so one module serves every stride and the
 /// stride leaves the specialization (UsesDynamicStride in info.h decides per buffer). From the
-/// Castlesea inFAMOUS port (ISS_DYNAMIC_STRIDE, 8e167dc). TLG_DYNAMIC_STRIDE=0/1; Android launcher enables it by default.
+/// Castlesea inFAMOUS port (ISS_DYNAMIC_STRIDE, 8e167dc). TLG_DYNAMIC_STRIDE=0/1; default on for
+/// inFAMOUS only (2026-10-20: the GPU smoke stopped flickering, #7/#50, in the player's test).
 inline bool DynamicBufferStride() {
-    static const bool enabled = Detail::EnvFlag("TLG_DYNAMIC_STRIDE", [] { return false; });
+    static const bool enabled = Detail::EnvFlag("TLG_DYNAMIC_STRIDE", &Detail::InfamousDefault);
     return enabled;
 }
 
