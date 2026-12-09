@@ -30,6 +30,15 @@
  * route clock always reads "no route" (~0u) and there is no benchmark image. */
 volatile uint32_t runtime_route_ms=~0u;
 unsigned char *runtime_bench_image;
+/* iss_pc's in-game keyboard bindings window (tlg_overlay.cpp) calls these. The Android pad has no
+ * keyboard map to rebind, so nothing is bound and nothing changes. libtlggpu.so needs them to
+ * load: without them iss-probe stopped at start (exit 1, "cannot locate symbol"). */
+int runtime_pad_set_key_binds(const char *spec) { (void)spec; return 0; }
+int runtime_pad_key_binding(const char *control, int which, char *out, size_t size) {
+    (void)control; (void)which;
+    if (out && size) *out=0;
+    return -1;
+}
 
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
 #define ERR_INVALID_HANDLE ((int32_t)0x80920003)

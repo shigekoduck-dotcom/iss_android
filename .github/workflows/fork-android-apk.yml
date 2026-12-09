@@ -3,9 +3,10 @@ name: Second Son Android APK (fork build)
 # - the pinned input APKs (runtime base and AOT compiler) are downloaded from
 #   erickmendes22's public repositories with UPSTREAM_ARTIFACTS_TOKEN when set
 #   (a fine-grained token with public read access), else with this run's token;
-# - the APK is signed with this fork's own key (FORK_KEYSTORE_B64 + FORK_KEY_PASSWORD,
-#   alias "fork") or, without it, a throwaway key made for the run, and uploaded as an
-#   artifact instead of being encrypted for the upstream delivery certificate.
+# - the APK is signed with this fork's own key so each build installs over the last:
+#   set the repository secret FORK_KEY_PASSWORD once and the first push build makes the key
+#   and commits it password-protected to android/signing/fork.p12 (or give FORK_KEYSTORE_B64);
+#   without the secret a throwaway key is used. versionCode = 100 + run number.
 # No game files are used: the game's native code is still built on the phone from your own copy.
 on:
   workflow_dispatch:
@@ -27,7 +28,7 @@ on:
   push:
     branches: ['update/**']
 permissions:
-  contents: read
+  contents: write   # first push build commits the password-protected signing keystore
   actions: read
 concurrency:
   group: fork-android-apk-${{ github.ref }}
@@ -93,6 +94,23 @@ jobs:
           ISS_AOT_UPSTREAM="$PWD/out/bb-source" bash tools/android/aot/build_native_cpu.sh
           bash tools/android/bionic/build_native_runtime.sh
           "$ISS_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/bionic/lib/*.so out/bionic/bin/iss-probe
+      - name: Check the runtime provides every symbol the GPU library needs
+        run: |
+          set -euo pipefail
+          nm="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          # libtlggpu.so is linked with -z undefs: symbols it takes from iss-probe are only
+          # checked when the phone loads it, where a missing one stops the game at start.
+          "$nm" -D --defined-only out/bionic/bin/iss-probe out/bionic/lib/*.so 2>/dev/null | awk 'NF>=3{print $3}' | sort -u >defined.txt
+          "$nm" -D --undefined-only out/bionic/lib/libtlggpu.so | awk '{print $NF}' | grep -E '^(runtime_|tlg_|iss_|guest_cpu_|tlggpu_)' | sort -u >needed.txt
+          missing=$(comm -23 needed.txt defined.txt || true)
+          if [[ -n "$missing" ]]; then echo "::error::libtlggpu.so needs symbols nothing provides: $missing"; exit 1; fi
+          echo "GPU library: $(wc -l <needed.txt) runtime symbols, all provided"
+      - name: Number this build so it installs over the previous one
+        run: |
+          set -euo pipefail
+          code=$((100 + ${{ github.run_number }}))
+          sed -i -E "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"$code\"/" android/app/AotLocalManifest.xml
+          grep -o 'android:versionCode="[0-9]*" android:versionName="[^"]*"' android/app/AotLocalManifest.xml | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Assemble the APK from current sources
         run: |
           set -euo pipefail
@@ -102,30 +120,47 @@ jobs:
         env:
           FORK_KEYSTORE_B64: ${{ secrets.FORK_KEYSTORE_B64 }}
           FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           bt="$ANDROID_HOME/build-tools/35.0.0"
           umask 077
-          key="$RUNNER_TEMP/fork.jks"
+          stored=android/signing/fork.p12   # protected by FORK_KEY_PASSWORD; useless without it
+          key="$RUNNER_TEMP/fork.p12"
           trap 'rm -f "$key"' EXIT
           if [[ -n "${FORK_KEYSTORE_B64:-}" ]]; then
-            printf '%s' "$FORK_KEYSTORE_B64" | base64 -d >"$key"
+            printf '%s' "$FORK_KEYSTORE_B64" | base64 -d >"$key"; pass="$FORK_KEY_PASSWORD"
+            note="the stored key (FORK_KEYSTORE_B64): installs over earlier builds"
+          elif [[ -n "${FORK_KEY_PASSWORD:-}" && -f "$stored" ]]; then
+            cp "$stored" "$key"; pass="$FORK_KEY_PASSWORD"
+            note="the fork key ($stored): installs over earlier builds"
+          elif [[ -n "${FORK_KEY_PASSWORD:-}" && "$EVENT" == push ]]; then
             pass="$FORK_KEY_PASSWORD"
-            echo "Signed with the fork's stored key: later builds install over this one." >>"$GITHUB_STEP_SUMMARY"
+            keytool -genkeypair -alias fork -keyalg RSA -keysize 3072 -validity 18250 -storetype PKCS12 \
+              -keystore "$key" -storepass "$pass" -keypass "$pass" -dname CN=iss-android-shigeko -noprompt
+            mkdir -p "$(dirname "$stored")" && cp "$key" "$stored" && chmod 644 "$stored"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$stored"
+            git commit -m "Add the fork's APK signing key (password-protected, FORK_KEY_PASSWORD)"
+            git push origin "HEAD:$BRANCH"
+            note="a new fork key, now saved in $stored: later builds install over this one"
           else
             pass="$(openssl rand -hex 16)"
-            keytool -genkeypair -alias fork -keyalg RSA -keysize 3072 -validity 3650 \
+            keytool -genkeypair -alias fork -keyalg RSA -keysize 3072 -validity 3650 -storetype PKCS12 \
               -keystore "$key" -storepass "$pass" -keypass "$pass" -dname CN=iss-android-fork -noprompt
-            echo "Signed with a throwaway key: uninstall the previous build before installing this one. Add FORK_KEYSTORE_B64 and FORK_KEY_PASSWORD secrets (alias fork) for in-place updates." >>"$GITHUB_STEP_SUMMARY"
+            note="a throwaway key (no FORK_KEY_PASSWORD secret yet): uninstall before installing the next build"
           fi
           export FORK_PASS="$pass"
           "$bt/apksigner" sign --ks "$key" --ks-key-alias fork --ks-pass env:FORK_PASS \
             --alignment-preserved true --out out/aot-apk/iss-android-fork.apk out/aot-apk/request.apk
-          "$bt/apksigner" verify --verbose out/aot-apk/iss-android-fork.apk
+          "$bt/apksigner" verify --verbose --print-certs out/aot-apk/iss-android-fork.apk | grep -E "Verified|SHA-256"
+          echo "Signed with $note." >>"$GITHUB_STEP_SUMMARY"
           sha256sum out/aot-apk/iss-android-fork.apk | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: iss-android-fork-${{ github.sha }}
+          name: iss-android-shigeko-0.1-build${{ github.run_number }}
           path: out/aot-apk/iss-android-fork.apk
           if-no-files-found: error
           retention-days: 14
