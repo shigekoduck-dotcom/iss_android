@@ -2911,6 +2911,9 @@ int main(int argc, char **argv) {
     iss_camera_scan_start(image, round_page(size));
     { extern unsigned char *runtime_bench_image; runtime_bench_image = image; }
     boot_step("entering the game");
+#ifdef __ANDROID__
+    if (gpu_enabled) tlggpu_adpf_register_main(); /* the game runs on this thread: performance hint session */
+#endif
     printf("Entering original x86-64 code at guest offset 0x%" PRIx64 "\n", entry);
 #ifdef _WIN32
     /* The guest main thread starts with the PS4's (FreeBSD's) x87 control word: 64-bit

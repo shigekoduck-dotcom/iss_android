@@ -17,6 +17,7 @@
 #endif
 #include "common/backports.h"
 #include "common/assert.h"
+#include "tlg_adpf.h"
 #include "tlg_toggles.h"
 #include "tlg_freeze.h"
 #include "tlg_settings.h"
@@ -762,6 +763,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
+    TlgAdpf::FrameSubmitted(); // tlg: CPU work of this frame to the performance hint session
     // tlg: frame boundaries of TLG_FRAME_RECORD_TRIGGER, in stream order on the GPU thread.
     Vulkan::FrameRecord::OnFlip(index >= 0 ? port->buffer_slots[index].address_left : 0,
                                 std::this_thread::get_id() ==
@@ -821,6 +823,18 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     auto frame_period = frame_limit ? std::chrono::nanoseconds(1000000000 / frame_limit)
                                     : std::chrono::nanoseconds(0);
     auto next_flip = std::chrono::steady_clock::now();
+    // tlg (from Bloodborne Android f83266e): a late flip moves the slots instead of letting the
+    // next frame catch up early, which made a saw in the frame time at 30 FPS.
+    // TLG_PACE_CATCHUP=1 restores the catch-up slots.
+    static const bool catch_up = [] {
+        const char* env = std::getenv("TLG_PACE_CATCHUP");
+        return env && env[0] == '1';
+    }();
+    const auto next_slot = [&](std::chrono::steady_clock::time_point slot,
+                               std::chrono::steady_clock::time_point at) {
+        return catch_up ? std::max(slot + frame_period, at - frame_period)
+                        : std::max(slot, at) + frame_period;
+    };
     std::printf("VideoOut: vblank %u Hz, frame limit %u FPS\n",
                 EmulatorSettings.GetVblankFrequency(), frame_limit);
 
@@ -879,7 +893,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         if (flip_slot && vblank_status.count % (main_port.flip_rate + 1) == 0) {
             const auto request = receive_request();
             if (request && frame_limit) {
-                next_flip = std::max(next_flip + frame_period, now - frame_period);
+                next_flip = next_slot(next_flip, now);
             }
             if (!request) {
                 if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
@@ -941,7 +955,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             const auto now = std::chrono::steady_clock::now();
             const auto request = receive_request();
             if (request) {
-                next_flip = std::max(next_flip + frame_period, now - frame_period);
+                next_flip = next_slot(next_flip, now);
                 Flip(request);
                 FRAME_END;
             }

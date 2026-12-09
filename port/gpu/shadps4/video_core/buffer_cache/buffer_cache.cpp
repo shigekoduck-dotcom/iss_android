@@ -37,7 +37,13 @@
 namespace VideoCore {
 
 static constexpr size_t GDS_BUFFER_SIZE = 64_KB;
-static constexpr size_t STREAM_BUFFER_SIZE = 128_MB;
+/// The stream ring: 128 MiB; TLG_STREAM_BUFFER_MB another size (Android RAM saver: 32, as
+/// Bloodborne Android bc84594 ships by default; a request waits for the GPU to pass the region).
+static size_t StreamBufferSize() {
+    const char* env = std::getenv("TLG_STREAM_BUFFER_MB");
+    const unsigned long long mb = env ? std::strtoull(env, nullptr, 10) : 0;
+    return size_t(mb >= 16 && mb <= 512 ? mb : 128ull) << 20;
+}
 // Memory is made resident in aligned granules of this size. Sparse binds get slower the more is
 // already bound on some drivers, so it pays to bind a little ahead in few larger operations
 // rather than a block at a time as the game streams data in.
@@ -71,7 +77,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       staging_pool{runtime_.GetStagingPool()}, liverpool{liverpool_},
       memory{Core::Memory::Instance()}, texture_cache{texture_cache_},
       memory_tracker{std::make_unique<MemoryTracker>(tracker)},
-      stream_buffer{instance, scheduler, MemoryType::Stream, STREAM_BUFFER_SIZE},
+      stream_buffer{instance, scheduler, MemoryType::Stream, StreamBufferSize()},
       gds_buffer{instance, 0, GDS_BUFFER_SIZE, MemoryType::Stream, "GDS Buffer"},
       memory_semaphore{instance} {
     std::printf("GPU: buffer deferred readbacks: %s (mode=%d, publication=%s)\n",

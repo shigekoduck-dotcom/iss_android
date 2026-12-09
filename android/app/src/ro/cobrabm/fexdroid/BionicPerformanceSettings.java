@@ -18,6 +18,9 @@ final class BionicPerformanceSettings {
    env.put("TLG_STAGING_KEEP_MB","128");
    env.put("TLG_GPU_COMPILER_WORKERS","1");
    env.put("TLG_DRIVER_CACHE_MAX_MB","256");
+   // Smaller GPU stream and constant rings, the sizes Bloodborne Android ships by default.
+   env.put("TLG_STREAM_BUFFER_MB","32");
+   env.put("TLG_CONSTANT_RING_MB","16");
    if(!"0".equals(env.get("ISS_VMA_BLOCK_MB")))env.put("ISS_VMA_BLOCK_MB","32");
   }
   boolean cool=p.getBoolean("cooler_running",false);
@@ -28,6 +31,8 @@ final class BionicPerformanceSettings {
    env.put("TLG_PIPE_SPIN_US","0");
    env.put("TLG_PIPE_RING_SLEEP","1");
    env.put("TLG_SHORT_SLEEP_SLACK","0");
+   // Android 15+: the performance hint session prefers power efficiency to boosting.
+   env.put("TLG_ADPF_EFFICIENT","1");
   }
   if(p.getBoolean("shader_prebuild",false)){
    // Build every pipeline saved by earlier sessions behind a loading screen, in parallel,

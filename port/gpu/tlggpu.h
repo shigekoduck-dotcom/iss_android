@@ -28,6 +28,10 @@ int tlggpu_handle_fault(void *ucontext, void *address);
 int tlggpu_cpu_store(void *destination, const void *bytes, uint64_t size);
 /* TLG_WRITE_LOG=1: prints the logged GPU-side writes to guest memory near the fault. */
 void tlggpu_dump_guest_writes(void *ucontext);
+/* Android performance hints (shim/tlg_adpf.cpp, from Bloodborne Android): the calling thread is the
+ * game's main thread; a thread got `name` (frame-critical ones join the hint session). */
+void tlggpu_adpf_register_main(void);
+void tlggpu_adpf_thread_named(const char *name);
 /* Keyboard text entry through the game window (IME dialog). begin returns 0 when
  * no window exists; poll returns 0 typing, 1 confirmed, 2 cancelled (UTF-8 text). */
 int tlggpu_text_input_begin(const char *initial_utf8, const char *prompt_utf8);

@@ -565,10 +565,14 @@ static ABI int32_t attr_set_guard(ThreadAttr **slot,uint64_t size) {
 }
 
 /* Linux thread names hold 15 characters; longer ones would be rejected. */
+/* Weak: the GPU library (performance hints) may be absent in CPU-only builds. */
+extern void tlggpu_adpf_thread_named(const char *name) __attribute__((weak));
+#define runtime_adpf_thread_named tlggpu_adpf_thread_named
 static void set_host_name(const char *name) {
     char host[16]={0};
     memcpy(host,name,strnlen(name,sizeof(host)-1));
     pthread_setname_np(pthread_self(),host);
+    if (runtime_adpf_thread_named) runtime_adpf_thread_named(host);
 }
 #ifdef _WIN32
 #define exit_setjmp(t) tlg_setjmp((t)->exit_jump)
