@@ -2243,6 +2243,55 @@ static void boot_step(const char *what) {
 #ifndef TLG_BUILD_COMMIT
 #define TLG_BUILD_COMMIT "unknown"
 #endif
+#if defined(__ANDROID__)
+#include <sched.h>
+#include <limits.h>
+/* ISS_FAST_CORES=1 (app setting "Fast cores"): keep the game on the phone's performance cores.
+ * A phone CPU has two or three clusters; when the main game thread or the GPU recorder lands on
+ * an efficiency core the frame stalls. The mask is set before any thread exists, so every
+ * thread (game, GPU workers, driver) inherits it, and worker counts follow it. Cores at 60% of
+ * the fastest one's capacity or more stay; at least 4, otherwise only the slowest class goes. */
+static long cpu_sysfs_long(int cpu, const char *leaf) {
+    char path[96]; long v=-1;
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
+    FILE *f=fopen(path, "r");
+    if (f) { if (fscanf(f, "%ld", &v)!=1) v=-1; fclose(f); }
+    return v;
+}
+static void apply_fast_cores(void) {
+    const char *on=getenv("ISS_FAST_CORES");
+    if (!on || on[0]!='1') return;
+    cpu_set_t current, fast;
+    if (sched_getaffinity(0, sizeof current, &current)) return;
+    static long score[CPU_SETSIZE];
+    long best=-1, worst=LONG_MAX; int count=0;
+    for (int cpu=0; cpu<CPU_SETSIZE; ++cpu) {
+        score[cpu]=-1;
+        if (!CPU_ISSET(cpu, &current)) continue;
+        long s=cpu_sysfs_long(cpu, "cpu_capacity");
+        if (s<=0) s=cpu_sysfs_long(cpu, "cpufreq/cpuinfo_max_freq");
+        if (s<=0) { puts("CPU: fast cores: core speeds unknown, all cores kept"); return; }
+        score[cpu]=s; ++count;
+        if (s>best) best=s;
+        if (s<worst) worst=s;
+    }
+    if (count<2 || best==worst) { puts("CPU: fast cores: all cores alike, all kept"); return; }
+    for (int pass=0; pass<2; ++pass) {
+        int kept=0; CPU_ZERO(&fast);
+        for (int cpu=0; cpu<CPU_SETSIZE; ++cpu)
+            if (score[cpu]>0 && (pass ? score[cpu]>worst : score[cpu]*10>=best*6)) { CPU_SET(cpu, &fast); ++kept; }
+        if (kept>=4 || (pass && kept>=2)) {
+            if (sched_setaffinity(0, sizeof fast, &fast)) { perror("CPU: fast cores"); return; }
+            printf("CPU: fast cores: game on %d of %d cores:", kept, count);
+            for (int cpu=0; cpu<CPU_SETSIZE; ++cpu) if (CPU_ISSET(cpu, &fast)) printf(" %d", cpu);
+            putchar('\n');
+            return;
+        }
+    }
+    puts("CPU: fast cores: too few performance cores, all cores kept");
+}
+#endif
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (argc==6 && !strcmp(argv[1],"--write-crash-dump")) return crash_dump_helper(argv);
@@ -2251,6 +2300,9 @@ int main(int argc, char **argv) {
     alias_port_environment();
     apply_verbose_log();
     boot_step("start");
+#if defined(__ANDROID__)
+    if (!(argc == 2 && argv[1][0] == '-' && argv[1][1] == '-')) apply_fast_cores();
+#endif
     guest_cpu_init(runtime_low_map);
 #ifndef _WIN32
     /* Keep host heap objects handed to the guest (thread handles, TLS) in the

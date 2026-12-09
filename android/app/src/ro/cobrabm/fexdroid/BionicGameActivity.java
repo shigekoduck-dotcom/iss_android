@@ -113,6 +113,7 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   android.content.SharedPreferences prefs=getSharedPreferences("iss",0);
   e.put("ISS_PERFORMANCE_STATE_FILE",base+"/performance.state");
   BionicRendererSettings.environment(prefs,e);
+  BionicPerformanceSettings.environment(prefs,e);
   boolean fsr3=prefs.getBoolean("fsr3",false);
   e.put("TLG_UPSCALER",fsr3?"fsr3":"none");
   if(fsr3){
