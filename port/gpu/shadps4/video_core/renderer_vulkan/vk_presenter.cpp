@@ -288,6 +288,13 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
             return;
         }
         last = now;
+        // tlg: the Android app shows "Building shaders d/t" from this line.
+        static auto last_line = std::chrono::steady_clock::time_point{};
+        if (now - last_line >= std::chrono::seconds(1)) {
+            last_line = now;
+            std::printf("Shader build: %u/%u\n", done, total);
+            std::fflush(stdout);
+        }
         TlgOverlay::SetLoading(true, done, total);
         PresentLoadingFrame();
     });

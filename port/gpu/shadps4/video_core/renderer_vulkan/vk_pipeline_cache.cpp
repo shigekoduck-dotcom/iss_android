@@ -1014,6 +1014,20 @@ void PipelineCache::PublishGraphics(bool wait) {
         ++num_new_pipelines;
         it = pending_graphics.erase(it);
     }
+    // tlg: background compiles in flight, for the Android app's "Building new shaders" note:
+    // a line when the count changes, at most every half second, and always when it reaches 0.
+    static size_t reported = 0;
+    static auto last_report = std::chrono::steady_clock::time_point{};
+    const size_t now_pending = pending_graphics.size();
+    if (now_pending != reported) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now_pending == 0 || now - last_report >= std::chrono::milliseconds(500)) {
+            reported = now_pending;
+            last_report = now;
+            std::printf("Shader compile: %zu pending\n", now_pending);
+            std::fflush(stdout);
+        }
+    }
 }
 
 void PipelineCache::FinishCompilations() {
