@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #ifndef _WIN32
+#include <chrono>
 #include <array>
 #include <atomic>
 #include <filesystem>
@@ -45,6 +46,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_fast_pipeline_memo.h"
 #include "iss_bionic_perf.h"
+#include "iss_submit_when_idle.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "tlg_threads.h"
@@ -1737,6 +1739,38 @@ void Rasterizer::SubmitIfWorkPiledUp(const RenderState& next_state) {
             [&](u64 prior) { return scheduler.IsFree(prior); });
     }
 #endif
+    // tlg (renderer v2, HayatoG/iss_pc #981): when the game waits for a GPU result every frame
+    // the queue runs dry and the GPU idles until this batch reaches the draw limit or the guest
+    // submission ends. TLG_SUBMIT_WHEN_IDLE_US (default 250, 0: off): once the batch has been
+    // recorded that long, every earlier batch is finished and the next draw starts a render pass
+    // anyway, it is submitted now. Only at render-pass starts, so no tile pass is split.
+    static const iss::submit_when_idle::Config idle = [] {
+        const char* env = std::getenv("TLG_SUBMIT_WHEN_IDLE_US");
+        const auto us = env && *env ? std::strtoull(env, nullptr, 10) : 250ull;
+        std::printf("GPU: submit when idle after %llu us\n", static_cast<unsigned long long>(us));
+        return iss::submit_when_idle::Config{us * 1000ull, 20'000ull};
+    }();
+    if (!early && idle.min_ns && work != 0 && (limit == 0 || work < limit) &&
+        scheduler.WillBeginRendering(next_state)) {
+        thread_local u64 idle_tick{}, idle_start_ns{}, idle_poll_ns{};
+        const u64 tick = scheduler.CurrentTick();
+        const u64 now = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (tick != idle_tick) {
+            idle_tick = tick;
+            idle_start_ns = now;
+        }
+        if (iss::submit_when_idle::ShouldPoll(idle, now, idle_start_ns, idle_poll_ns, true)) {
+            idle_poll_ns = now;
+            // The previous batch was submitted by this thread, so finished means submitted too.
+            early = iss::submit_when_idle::RanDry(tick, tick - 1,
+                [&](u64 t) { return scheduler.IsFree(t); });
+            if (early && (++idle_submits & 1023) == 1) {
+                std::printf("GPU: %llu submissions while the GPU was idle so far\n",
+                            static_cast<unsigned long long>(idle_submits));
+            }
+        }
+    }
     if (!early && (limit == 0 || work < limit) &&
         !FrameRecord::IsRecording() && !FrameCapture::Active()) {
         scheduler.SplitRecordingAtBoundary(next_state);

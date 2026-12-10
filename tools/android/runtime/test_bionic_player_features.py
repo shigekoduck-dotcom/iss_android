@@ -88,6 +88,24 @@ int main(){
 }
 '''
         self.compile_run(source,['c++','-std=c++17','-I'+str(ROOT/'port/gpu/shim')])
+    def test_submit_when_idle_decisions(self):
+        source=r'''#include "iss_submit_when_idle.h"
+#include <cassert>
+using namespace iss::submit_when_idle;
+int main(){
+ const Config off{0,20000},on{250000,20000};
+ assert(!ShouldPoll(off,10000000,0,0,true));
+ assert(!ShouldPoll(on,1249999,1000000,0,true));
+ assert(ShouldPoll(on,1250000,1000000,0,true));
+ assert(!ShouldPoll(on,2000000,1000000,0,false));
+ assert(!ShouldPoll(on,2000000,1000000,1990000,true));
+ unsigned long long done=0;auto is_free=[&](unsigned long long t){return t<=done;};
+ assert(!RanDry(1,0,is_free));
+ done=4;assert(RanDry(5,4,is_free));
+ done=3;assert(!RanDry(5,4,is_free));
+}
+'''
+        self.compile_run(source,['c++','-std=c++17','-I'+str(ROOT/'port/gpu/shim')])
     def test_live_performance_state_rejects_partial_and_invalid_values(self):
         source=r'''
 #include "iss_performance_state.h"
