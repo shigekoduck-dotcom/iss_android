@@ -71,7 +71,7 @@ int main(){
 #include <cassert>
 #include <algorithm>
 int main(){
- for(int fps: {30,60,120,240})for(int divider: {0,1,2}){
+ for(int fps: {30,40,45,60,120,240})for(int divider: {0,1,2}){
   int hz=IssFramePacing::VblankHz(fps,divider);
   assert(hz>=60);
   // Requests gated by the original game's flip divider must still reach the UI ceiling.
@@ -81,6 +81,10 @@ int main(){
  assert(IssFramePacing::VblankHz(120,1)==240);
  assert(IssFramePacing::VblankHz(240,1)==480);
  assert(IssFramePacing::VblankHz(999,0)==60);
+ assert(IssFramePacing::VblankHz(40,0)==80);
+ assert(IssFramePacing::VblankHz(45,0)==90);
+ assert(IssFramePacing::VblankHz(30,0)==60);
+ assert(IssFramePacing::VblankHz(60,0)==60);
 }
 '''
         self.compile_run(source,['c++','-std=c++17','-I'+str(ROOT/'port/gpu/shim')])

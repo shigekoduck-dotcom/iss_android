@@ -39,10 +39,10 @@ final class BionicReadbackSettings {
   RadioGroup choices = new RadioGroup(activity);
   choices.setOrientation(RadioGroup.VERTICAL);
   String[] labels = {
-   AppLanguage.text("Relaxed 1 — faster; smoke/powers may be incorrect",
-                    "Relaxed 1 — mais rápido; fumaça/poderes podem falhar"),
-   AppLanguage.text("Precise 2 — correct smoke/powers; major FPS impact",
-                    "Precise 2 — corrige fumaça/poderes; grande queda de FPS")
+   AppLanguage.text("Relaxed 1 (default, recommended) — fastest; some smoke/power effects can be missing or off",
+                    "Relaxed 1 (padrão, recomendado) — mais rápido; alguns efeitos de fumaça/poderes podem faltar"),
+   AppLanguage.text("Precise 2 (experimental) — about half the FPS; on some GPUs (Adreno 830) the screen glitches",
+                    "Precise 2 (experimental) — cerca de metade do FPS; em algumas GPUs (Adreno 830) a tela falha")
   };
   int[] ids = new int[labels.length];
   for (int i=0;i<labels.length;i++) {

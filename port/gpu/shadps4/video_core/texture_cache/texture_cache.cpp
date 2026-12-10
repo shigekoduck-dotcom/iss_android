@@ -1926,8 +1926,17 @@ void TextureCache::GarbageCollectImages() {
     const bool stable_pressure = total_used_memory >= pressure_gc_memory &&
         total_used_memory < critical_gc_memory && !growing &&
         total_used_memory >= last_image_gc_usage;
+    // Shigeko: back off up to 2 s (was 250 ms). On phones the buffer arenas hold most of the
+    // budget, so evicting textures cannot bring usage under the pressure line; at 250 ms the
+    // collector threw out 300-440 images every 5 s that the game then uploaded again (hitches
+    // in player logs). A growing or critical heap is still serviced at once (above).
+    static const unsigned gc_backoff_cap = [] {
+        const char* env = std::getenv("TLG_GC_BACKOFF_MS");
+        const unsigned long v = env ? std::strtoul(env, nullptr, 10) : 0;
+        return unsigned(v >= 33 && v <= 10000 ? v : 2000);
+    }();
     image_gc_interval_ms = stable_pressure && last_image_gc_evicted
-        ? std::min(image_gc_interval_ms * 2, 250u) : 33u;
+        ? std::min(image_gc_interval_ms * 2, gc_backoff_cap) : 33u;
     const auto evictions_before_scan = gc_evictions;
     last_image_gc_usage = total_used_memory;
     next_image_gc = gc_now + std::chrono::milliseconds(image_gc_interval_ms);
