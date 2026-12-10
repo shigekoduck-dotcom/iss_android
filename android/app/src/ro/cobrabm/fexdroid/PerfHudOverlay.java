@@ -154,7 +154,8 @@ final class PerfHudOverlay extends View {
             try { sampleCpu(); } catch (Throwable ignored) {}
             try { sampleGpu(); } catch (Throwable ignored) {}
             try { sampleRam(); } catch (Throwable ignored) {}
-            try { sampleTemp(); } catch (Throwable ignored) {}
+            // Temperatures move slowly: every other tick is enough.
+            if ((++tempTick & 1) == 0) try { sampleTemp(); } catch (Throwable ignored) {}
             if(generation != sampleGeneration)return;
             uiHandler.post(()->{if(generation==sampleGeneration)invalidate();});
             handler.postDelayed(()->tick(generation,handler), TICK_MS);
@@ -317,10 +318,14 @@ final class PerfHudOverlay extends View {
     }
 
     /** RAM: the game's own resident memory (VmRSS of iss-probe) and the phone's used / total. */
+    private android.app.ActivityManager activityManager;
+    private final android.app.ActivityManager.MemoryInfo memoryInfo = new android.app.ActivityManager.MemoryInfo();
+    private int tempTick = 1; // first tick samples the temperature too
     private void sampleRam() {
-        android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
-        am.getMemoryInfo(info);
+        if (activityManager == null)
+            activityManager = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo info = memoryInfo;
+        activityManager.getMemoryInfo(info);
         String phone = info.totalMem > 0 ? String.format(java.util.Locale.US, "%.1f/%.1fG",
                 (info.totalMem - info.availMem) / 1073741824.0, info.totalMem / 1073741824.0) : null;
         String game = null;

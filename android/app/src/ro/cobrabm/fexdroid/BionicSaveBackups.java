@@ -57,8 +57,20 @@ final class BionicSaveBackups {
  /** Automatic backup before a game start; never stops the launch. Returns a log line. */
  static String beforeLaunch(Context c){
   if(!auto(c.getSharedPreferences("iss",0)))return null;
-  try{File f=backup(c,AUTO_PREFIX+"launch");return f==null?null:"Save backup: "+f.getAbsolutePath();}
+  try{
+   // Saves unchanged since the newest backup: another copy would only push an older one out.
+   List<File> all=list(c);
+   if(!all.isEmpty()&&all.get(0).lastModified()>=newest(saves(c)))return "Save backup: unchanged since "+all.get(0).getName();
+   File f=backup(c,AUTO_PREFIX+"launch");return f==null?null:"Save backup: "+f.getAbsolutePath();}
   catch(Exception e){return "Save backup failed: "+e.getMessage();}
+ }
+
+ /** Newest modification time in the save tree (0: none). */
+ private static long newest(File f){
+  long t=f.lastModified();
+  File[] a=f.isDirectory()?f.listFiles():null;
+  if(a!=null)for(File x:a)t=Math.max(t,newest(x));
+  return t;
  }
 
  static List<File> list(Context c){

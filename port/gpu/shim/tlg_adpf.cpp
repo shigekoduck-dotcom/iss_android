@@ -283,7 +283,8 @@ const char* ThermalName(int status) {
     return status >= 0 && status < 7 ? names[status] : "unknown";
 }
 
-void ThermalLoop(bool log) {
+/// Logs thermal status changes (5 s poll); only for the game log, nothing reads it otherwise.
+void ThermalLoop() {
     State& s = S();
     pthread_setname_np(pthread_self(), "tlg:Thermal");
     ThermalManager* manager = s.api.thermal_acquire();
@@ -294,11 +295,10 @@ void ThermalLoop(bool log) {
     int last = -2;
     while (true) {
         const int status = s.api.thermal_status(manager);
-        // The headroom (API 31): 1.0 is where the device starts to throttle; NaN: unknown. Read
-        // every round (the GPU clock floor follows it, tlg_gpu_floor.h); the framework allows
-        // a call a second.
-        const float headroom = s.api.thermal_headroom ? s.api.thermal_headroom(manager, 0) : NAN;
-        if (log && status != last) {
+        if (status != last) {
+            // The headroom (API 31): 1.0 is where the device starts to throttle; NaN: unknown.
+            const float headroom =
+                s.api.thermal_headroom ? s.api.thermal_headroom(manager, 0) : NAN;
             last = status;
             if (std::isfinite(headroom)) {
                 std::printf("Thermal: status %s (%d), headroom %.2f\n", ThermalName(status), status,
@@ -317,16 +317,15 @@ void StartThermal() {
     State& s = S();
     static std::once_flag started;
     std::call_once(started, [&] {
-        // TLG_THERMAL_LOG=0 turns off the log only: the GPU clock floor still reads the device's
-        // temperature (the device is made after this, so the loop cannot ask whether it wants it).
-        if (!s.enabled) {
+        // TLG_THERMAL_LOG=0: no thermal log and no polling thread at all.
+        if (!s.enabled || EnvOff("TLG_THERMAL_LOG")) {
             return;
         }
         if (!s.api.thermal_acquire || !s.api.thermal_status) {
             std::printf("Thermal: off (no AThermal in libandroid.so)\n");
             return;
         }
-        std::thread(ThermalLoop, !EnvOff("TLG_THERMAL_LOG")).detach();
+        std::thread(ThermalLoop).detach();
     });
 }
 } // namespace
