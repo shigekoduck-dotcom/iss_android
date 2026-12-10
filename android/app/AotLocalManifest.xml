@@ -3,6 +3,8 @@
 <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
 <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
 <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
 <application android:isGame="true" android:appCategory="game" android:icon="@drawable/infamous" android:roundIcon="@drawable/infamous" android:label="inFAMOUS Second Son — Shigeko" android:theme="@style/InfamousTheme" android:allowBackup="false" android:extractNativeLibs="true" android:requestLegacyExternalStorage="true">
 <activity android:name="ro.cobrabm.fexdroid.BionicMainActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>

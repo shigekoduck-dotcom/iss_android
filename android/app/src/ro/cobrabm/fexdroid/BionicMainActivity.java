@@ -25,7 +25,7 @@ public final class BionicMainActivity extends Activity {
 
  private LinearLayout pages, navigation; private int selectedPage;
  private Switch directStart;
- @Override public void onCreate(Bundle saved){super.onCreate(saved);
+ @Override public void onCreate(Bundle saved){super.onCreate(saved);if(saved==null)BionicUpdater.check(this,true);
   getWindow().setStatusBarColor(0xff150b0e);getWindow().setNavigationBarColor(0xff150b0e);
   android.widget.FrameLayout root=new android.widget.FrameLayout(this);
   ImageView art=new ImageView(this);art.setImageResource(getResources().getIdentifier("infamous","drawable",getPackageName()));art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setAlpha(.28f);root.addView(art,new android.widget.FrameLayout.LayoutParams(-1,-1));root.setBackgroundColor(0xff12090c);
@@ -69,6 +69,7 @@ public final class BionicMainActivity extends Activity {
    LinearLayout display=card(content,AppLanguage.text("HUD AND CONTROLS", "HUD E CONTROLES"));File hud=new File(getFilesDir(),"issport/hud.ini");hud.getParentFile().mkdirs();HudConfig.migrateLegacy(this,hud);button(display,"HUD — FPS / GPU / CPU",()->HudControls.show(this,hud,null));button(display,AppLanguage.text("Controls and D-pad swipes", "Controles e swipe pelo D-pad"),()->BionicPlayerMenu.controlSettings(this,null,null));
    final android.content.SharedPreferences iconPrefs=getSharedPreferences("iss",0);button(display,AppLanguage.text("Button icons · ","Ícones dos botões · ")+("xbox".equals(iconPrefs.getString("button_icons","playstation"))?"Xbox":"PlayStation"),()->{iconPrefs.edit().putString("button_icons","xbox".equals(iconPrefs.getString("button_icons","playstation"))?"playstation":"xbox").commit();showPage(2);});
    LinearLayout saves=card(content,AppLanguage.text("Saves","Salvamentos"));saves.addView(label(AppLanguage.text("Import or export saves with the game closed.", "Importe ou exporte seus salvamentos com o jogo fechado."),14,0xffc7aba8));button(saves,AppLanguage.text("Export saves (ZIP)", "Exportar salvamentos (ZIP)"),()->chooseSave(false));button(saves,AppLanguage.text("Import saves (ZIP)", "Importar salvamentos (ZIP)"),()->chooseSave(true));button(saves,AppLanguage.text("Save backups · ", "Backups de salvamentos · ")+(BionicSaveBackups.auto(getSharedPreferences("iss",0))?AppLanguage.text("automatic","automático"):AppLanguage.text("manual only","só manual")),()->BionicSaveBackups.show(this,()->{setBusy(true);status.setText(AppLanguage.text("Working on save backups…","Processando backups…"));},m->{setBusy(false);status.setText(m);}));
+   LinearLayout updates=card(content,AppLanguage.text("UPDATES","ATUALIZAÇÕES"));button(updates,AppLanguage.text("Check for updates · build ","Procurar atualizações · build ")+BionicUpdater.currentBuild(this),()->BionicUpdater.check(this,false));
    LinearLayout logs=card(content,AppLanguage.text("LOGS","REGISTROS"));button(logs,AppLanguage.text("Export latest log", "Exportar último log"),()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"iss-android.log"),3));
    LinearLayout fg=card(content,"LOSSLESS.DLL · BLOODFRAME");button(fg,AppLanguage.text("Import Lossless.dll", "Importar Lossless.dll"),()->FramegenSettings.chooseDll(this));
   }else{

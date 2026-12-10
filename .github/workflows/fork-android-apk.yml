@@ -164,3 +164,23 @@ jobs:
           path: out/aot-apk/iss-android-fork.apk
           if-no-files-found: error
           retention-days: 14
+      # In-app updates: each push build of the main fork branch becomes a GitHub release
+      # build-<run number> with the signed APK; the app compares it with its versionCode
+      # (100 + run number). Only the newest 5 build releases are kept.
+      - name: Publish the build for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/update/iss-pc-1.5'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORK_KEY_PASSWORD: ${{ secrets.FORK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FORK_KEY_PASSWORD:-}" ]; then echo "No fork key: not published"; exit 0; fi
+          n=${{ github.run_number }}
+          cp out/aot-apk/iss-android-fork.apk "shigeko-0.1-build$n.apk"
+          gh release create "build-$n" "shigeko-0.1-build$n.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Shigeko 0.1 build $n" --latest \
+            --notes "Shigeko 0.1 build $n (${GITHUB_SHA:0:7}). Installs over earlier builds from build 23 on. No game files included: you need your own copy of the game."
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name | startswith("build-")) | .tag_name' \
+            | sort -t- -k2 -n -r | tail -n +6 | while read -r old; do
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            done
