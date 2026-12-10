@@ -37,7 +37,7 @@ final class BionicAotPreparation {
   ProcessBuilder builder=new ProcessBuilder("/system/bin/sh",script.getAbsolutePath()).redirectErrorStream(true);
   Map<String,String> env=builder.environment();
   env.put("FXD_FILES",files.getAbsolutePath());env.put("ISS_GAME_DIR",path);
-  env.put("ISS_PATCHES",patches);env.put("ISS_AOT_MODE","prepare");env.put("ISS_AOT_TOKEN",token);
+  env.put("ISS_PATCHES",patches);env.put("ISS_AOT_OPTIMIZED",BionicPerformanceSettings.aotOptimized(activity.getSharedPreferences("iss",0))?"1":"0");env.put("ISS_AOT_MODE","prepare");env.put("ISS_AOT_TOKEN",token);
   env.put("PYTHONUNBUFFERED","1");
   Process process=builder.start();
   String previous="",detail=""; boolean ready=false;

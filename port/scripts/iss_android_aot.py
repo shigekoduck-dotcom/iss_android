@@ -10,7 +10,7 @@ import shutil
 import struct
 import tempfile
 
-from iss_aot import compile_image
+from iss_aot import compile_image, OPTIMIZED, STANDARD
 from iss_mask_patches import image_range
 
 
@@ -62,7 +62,12 @@ def select(game, out, runtime):
     patches = (out/'patches.bin').read_bytes()
     entries = Path(__file__).with_name('iss_cusa00004_entries.txt')
     hooks = Path(__file__).with_name('iss_cusa00004_hooks.txt')
-    key = hashlib.sha256((runtime/'aot/profile.json').read_bytes()+patches+entries.read_bytes()+hooks.read_bytes()).hexdigest()
+    # ISS_AOT_OPTIMIZED=1 (the app's "Optimized CPU code"): its own cache entries, so switching
+    # back to the standard code reuses the earlier libraries without a new compile.
+    codegen = OPTIMIZED if os.environ.get('ISS_AOT_OPTIMIZED') == '1' else STANDARD
+    salt = b'' if codegen is STANDARD else ('|codegen=' + ' '.join(codegen)).encode()
+    key = hashlib.sha256((runtime/'aot/profile.json').read_bytes()+patches+entries.read_bytes()+hooks.read_bytes()+salt).hexdigest()
+    print(f"ISS-AOT codegen {' '.join(codegen)}", flush=True)
     cache = out/'aot-cache'
     cache.mkdir(exist_ok=True)
     library = cache/(key+'.so')
@@ -84,7 +89,7 @@ def select(game, out, runtime):
             print('ISS-AOT patch-image', flush=True)
             patch_image(out/'boot-linked.bin', work/'boot-linked.bin', patches)
             (work/'eboot.elf').symlink_to(out/'eboot.elf')
-            compile_image(game, work, runtime/'aot/bin/bb-recomp', compile_jobs(), runtime/'aot/bundle', entries, hooks)
+            compile_image(game, work, runtime/'aot/bin/bb-recomp', compile_jobs(), runtime/'aot/bundle', entries, hooks, codegen)
             print('ISS-AOT verifying', flush=True)
             with (work/'libIssAot.so').open('rb') as stream:
                 checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
