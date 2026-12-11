@@ -1,65 +1,65 @@
-# Comparação com GoW3 Bionic — 18/10/2026
+# Comparison with GoW3 Bionic — 18/10/2026
 
-Referências fixadas para permitir repetir a comparação:
+Pinned references so the comparison can be repeated:
 
 - [GoW3 experimental-bionic, f8a774887263](https://github.com/erickmendes22/gow3_android_daedalus_fork/tree/f8a7748872631015d9d3389ee12ebaf03726f35a).
-- inFAMOUS antes desta adaptação: `06021e211fce87ad44634c778b4ab4f0ab297dad`.
+- inFAMOUS before this adaptation: `06021e211fce87ad44634c778b4ab4f0ab297dad`.
 
-O código do GoW3 tem diferenças de política de CPU que ainda faltavam aqui.
-Isso identifica candidatos para teste; não demonstra que o GoW3 tenha medido
-ganho com essas políticas nem que elas eliminem a diferença para o Bachata.
+The GoW3 code has CPU policy differences that were still missing here.
+This identifies candidates to test; it does not show that GoW3 measured a
+gain from these policies or that they close the gap to Bachata.
 
-| Área | GoW3 Bionic | inFAMOUS anterior, 8 CPUs | Decisão |
+| Area | GoW3 Bionic | Previous inFAMOUS, 8 CPUs | Decision |
 | --- | --- | --- | --- |
-| Preparação especulativa | 0 workers no Android | 4 workers + scanner | Adaptar: 0 no Bionic nativo |
-| Execução de draws | Caminho direto no Android | Pipeline com consumidor extra | Adaptar: caminho direto no Bionic nativo |
-| Compilação assíncrona | 2 compiladores, 1 capturador | 4 compiladores, 2 capturadores | Adaptar o orçamento móvel |
-| Prioridade de captura | Baixa no Android | Alta | Adaptar prioridade baixa |
-| Buffer stream | Device por padrão fora de NVIDIA | Host cached | Manter; precisa comparar os tipos de memória escolhidos pelo VMA no Adreno e medir CPU/GPU |
-| Cópias paralelas | Mesmo mecanismo de batching | Já presente | Sem port necessário |
-| Build GPU | RelWithDebInfo, LTO desativado | Release, LTO ativado | Manter inFAMOUS |
-| Reciclagem de recursos | Código anterior de pools e staging | Correções de conclusão/reuso e GC limitado | Manter inFAMOUS |
-| Cache Vulkan persistente | Sem o mecanismo equivalente no arquivo comparado | Blob por GPU/driver, gravação periódica | Manter inFAMOUS |
-| Texturas | Hash parcial no caminho MaybeCpuDirty | Hash do mesmo intervalo usado na referência | Preservar correção de flicker |
-| Predicação | Implementação adicional no GoW3 | Comando ainda não implementado | Não portar parcialmente; depende de semântica PM4, contadores e suporte Vulkan, e falta evidência desse custo no log 21 |
+| Speculative preparation | 0 workers on Android | 4 workers + scanner | Adapt: 0 on native Bionic |
+| Draw execution | Direct path on Android | Pipeline with an extra consumer | Adapt: direct path on native Bionic |
+| Async compilation | 2 compilers, 1 capturer | 4 compilers, 2 capturers | Adapt the mobile budget |
+| Capture priority | Low on Android | High | Adapt to low priority |
+| Stream buffer | Device by default outside NVIDIA | Host cached | Keep; need to compare the memory types VMA picks on Adreno and measure CPU/GPU |
+| Parallel copies | Same batching mechanism | Already present | No port needed |
+| GPU build | RelWithDebInfo, LTO off | Release, LTO on | Keep inFAMOUS |
+| Resource recycling | Older pool and staging code | Completion/reuse fixes and bounded GC | Keep inFAMOUS |
+| Persistent Vulkan cache | No equivalent mechanism in the compared file | Blob per GPU/driver, periodic writes | Keep inFAMOUS |
+| Textures | Partial hash on the MaybeCpuDirty path | Hash of the same range used by the reference | Keep the flicker fix |
+| Predication | Additional implementation in GoW3 | Command not implemented yet | Do not port partially; depends on PM4 semantics, counters and Vulkan support, and log 21 shows no evidence of this cost |
 
-As mudanças estão limitadas a `__ANDROID__ && ISS_ANDROID_BIONIC`; os padrões
-de Glibc e desktop continuam iguais. Não alteram afinidade, driver, resolução,
-readback Relaxed, saves ou os consertos de texturas e sincronização.
+The changes are limited to `__ANDROID__ && ISS_ANDROID_BIONIC`; the glibc and
+desktop defaults stay the same. They do not change affinity, driver, resolution,
+Relaxed readback, saves or the texture and synchronisation fixes.
 
-Com preparação desativada, `DrawPreparation::Build` retorna antes de copiar
-o command buffer, contar draws e alocar resultados. Não se trata apenas de
-criar workers que depois ficam parados. O caminho direto também evita os
-pacotes e as transferências para o consumidor do draw pipe. As proteções de
-ownership continuam disponíveis quando esse pipeline é explicitamente ativado.
+With preparation off, `DrawPreparation::Build` returns before copying
+the command buffer, counting draws and allocating results. It is not just
+creating workers that then sit idle. The direct path also avoids the
+packets and handoffs to the draw pipe consumer. The ownership guards
+remain available when that pipeline is explicitly turned on.
 
-## Validação e comparação no aparelho
+## Validation and comparison on the device
 
-Os testes de host compilam as políticas reais com e sem as macros Bionic,
-conferindo defaults em 2/8/32 CPUs, limites, valores inválidos e overrides.
-Os testes de reuso de recursos, limite de submissões, constant ring e vida útil
-das preparações continuam na suíte. Isso não substitui gameplay em Adreno.
+The host tests build the real policies with and without the Bionic macros,
+checking defaults at 2/8/32 CPUs, limits, invalid values and overrides.
+The resource reuse, submission limit, constant ring and preparation
+lifetime tests stay in the suite. This does not replace gameplay on Adreno.
 
-O log 21 confirma os quatro workers de preparação e scanner ativos. Suas
-últimas janelas continuam abaixo do Bachata mesmo com zero compilações;
-reduzir compiladores sozinho não explica esse trecho. O principal candidato
-desta adaptação é retirar a preparação e os handoffs extras de cada draw.
+Log 21 confirms the four preparation workers and the scanner active. Its
+last windows stay below Bachata even with zero compilations;
+reducing compilers alone does not explain that stretch. The main candidate
+of this adaptation is removing the preparation and extra handoffs of each draw.
 
-Comparar o mesmo save, percurso, resolução e estado térmico, com cache aquecido,
-contra o APK de `06021e2`. Os novos logs identificam `draw execution: direct`,
-zero scanner/workers e `2 compile, 1 capture`. Os tempos de CPU de threads
-acumulados não são tempos exclusivos nem podem ser somados para inferir FPS.
+Compare the same save, route, resolution and thermal state, with a warm cache,
+against the `06021e2` APK. The new logs show `draw execution: direct`,
+zero scanner/workers and `2 compile, 1 capture`. Accumulated thread CPU
+times are not exclusive times and cannot be added up to infer FPS.
 
-Overrides no processo nativo permitem isolar a diferença:
+Overrides in the native process make it possible to isolate the difference:
 
-| Experimento | Variáveis |
+| Experiment | Variables |
 | --- | --- |
-| Novo padrão | Sem overrides |
-| Somente preparação anterior | `TLG_PREP_WORKERS=4` |
-| Somente draw pipe anterior | `TLG_DRAW_PIPE=1` |
-| Ambos anteriores | `TLG_PREP_WORKERS=4 TLG_DRAW_PIPE=1` |
-| Orçamento de compilação anterior | `TLG_GPU_COMPILER_WORKERS=4` (captura continua em 1) |
+| New default | No overrides |
+| Previous preparation only | `TLG_PREP_WORKERS=4` |
+| Previous draw pipe only | `TLG_DRAW_PIPE=1` |
+| Both previous | `TLG_PREP_WORKERS=4 TLG_DRAW_PIPE=1` |
+| Previous compile budget | `TLG_GPU_COMPILER_WORKERS=4` (capture stays at 1) |
 
-Não há promessa de ganho de FPS antes dessa medição. Em particular, retirar
-paralelismo útil pode reduzir throughput; os overrides preservam o A/B sem
-remover a implementação nem suas correções de corrida.
+No FPS gain is promised before that measurement. In particular, removing
+useful parallelism can reduce throughput; the overrides keep the A/B without
+removing the implementation or its race fixes.

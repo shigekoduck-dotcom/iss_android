@@ -1,111 +1,111 @@
-# Continuação após os logs 27 e 28
+# Follow-up after logs 27 and 28
 
-## Resultado observado
+## Observed result
 
-Mesmo recorte usado anteriormente: excluir as primeiras três janelas de
-boot/menu/transição e usar as oito seguintes, aproximadamente 40 segundos.
-Médias ponderadas pela duração das janelas:
+Same slice as before: exclude the first three boot/menu/transition windows
+and use the next eight, about 40 seconds.
+Averages weighted by window duration:
 
-| Log | FPS | CPU do recorder por frame apresentado | Esperas de GPU por frame apresentado |
+| Log | FPS | Recorder CPU per presented frame | GPU waits per presented frame |
 | --- | --- | --- | --- |
-| 26 | 37,655 | 16,372 ms | 14,040 ms |
-| 27 | 36,286 | 16,660 ms | 14,570 ms |
-| 28 | 37,428 | 17,235 ms | 13,667 ms |
+| 26 | 37.655 | 16.372 ms | 14.040 ms |
+| 27 | 36.286 | 16.660 ms | 14.570 ms |
+| 28 | 37.428 | 17.235 ms | 13.667 ms |
 
-CPU é a diferença de relógios de CPU da thread; esperas são somas de durações
-host, podem vir de threads diferentes e não são o tempo de execução GPU de
-um frame. Não devem ser somadas para calcular frame time. Sem percurso e
-condições térmicas controlados, essas amostras não isolam uma regressão nem
-demonstram ganho da política de contração dos shaders.
+CPU is the difference in the thread's CPU clocks; waits are sums of host
+durations, may come from different threads and are not the GPU execution time of
+a frame. They must not be added to compute frame time. Without a controlled route
+and thermal conditions, these samples do not isolate a regression or
+show a gain from the shader contraction policy.
 
-O log 28 confirma contração habilitada, Relaxed, saída 1280x720 e os mesmos
-12 writes de patches. Nenhuma linha `BionicSleep`: não confirma uso do
-ajuste de sleeps. O warm-up foi 0,53 s, contra 0,94 s no 27; o trabalho
-acumulado dos builders caiu de 1,611 para 0,034 thread-s. Isso indica cache
-de pipelines mais quente, sem ganho equivalente sustentado no gameplay.
-Os descartes de readbacks foram 114 para 10678 aplicações (1,056% do total
-aplicado+descartado); não explicam sozinhos o patamar de desempenho.
+Log 28 confirms contraction enabled, Relaxed, 1280x720 output and the same
+12 patch writes. No `BionicSleep` line: it does not confirm use of the
+sleep adjustment. Warm-up took 0.53 s, against 0.94 s in 27; the builders'
+accumulated work dropped from 1.611 to 0.034 thread-s. That indicates a warmer
+pipeline cache, without an equivalent sustained gain in gameplay.
+Readback discards were 114 for 10,678 applications (1.056% of
+applied+discarded); on their own they do not explain the performance level.
 
-Também foi conferido `WorkSinceSubmit`: o contador é zerado na submissão;
-não foi encontrada ali uma ausência de reset que justificasse uma correção.
+`WorkSinceSubmit` was also checked: the counter is reset on submission;
+no missing reset was found there that would justify a fix.
 
-## Hipótese de UBO descartada
+## UBO hypothesis ruled out
 
-A referência pública fixada `zenithblue-oss/shadps4-arm64`,
-`be6bc2e9c60799e071dd2fafa6216e8d80ec619c`, contém infraestrutura de uniform
-buffers. Porém `BufferResource::IsStorage` em `src/shader_recompiler/resource.h`
-retorna `true` incondicionalmente; o uso de `profile.max_ubo_size` está comentado.
-Portanto a existência desses campos não demonstra uma otimização ativa
-faltando no port. Não foi feita uma conversão indiscriminada para UBO.
+The pinned public reference `zenithblue-oss/shadps4-arm64`,
+`be6bc2e9c60799e071dd2fafa6216e8d80ec619c`, contains uniform buffer
+infrastructure. However, `BufferResource::IsStorage` in `src/shader_recompiler/resource.h`
+returns `true` unconditionally; the use of `profile.max_ubo_size` is commented out.
+So the existence of these fields does not show an active optimisation
+missing from the port. No blanket conversion to UBO was made.
 
-## Nova otimização do envio de descritores
+## New descriptor submission optimisation
 
-O caminho anterior de `Pipeline::BindResources` copiava o array completo de
-`vk::WriteDescriptorSet`, depois cada array de buffer/image/texel infos e
-ajustava os ponteiros. O recorder entregava essas estruturas para o driver
-em todos os draws/dispatches. Os push constants eram outra closure.
+The previous `Pipeline::BindResources` path copied the whole array of
+`vk::WriteDescriptorSet`, then each array of buffer/image/texel infos, and
+fixed up the pointers. The recorder handed these structures to the driver
+on every draw/dispatch. Push constants were another closure.
 
-No novo caminho Bionic, cada pipeline com push descriptors constrói uma vez
-um `VkDescriptorUpdateTemplate`, usando seu layout, bind point e set 0 reais.
-A cada chamada só os payloads dos descritores são empacotados: buffer infos,
-image infos e texel views, incluindo arrays e bindings com lacunas. A cópia
-no chunk usa palavras de 64 bits para manter alinhamento. Uma única closure
-envia os mesmos push constants e os descritores com
-`vkCmdPushDescriptorSetWithTemplateKHR`, na mesma ordem anterior.
+On the new Bionic path, each pipeline with push descriptors builds a
+`VkDescriptorUpdateTemplate` once, using its real layout, bind point and set 0.
+On each call only the descriptor payloads are packed: buffer infos,
+image infos and texel views, including arrays and bindings with gaps. The copy
+into the chunk uses 64-bit words to keep alignment. A single closure
+sends the same push constants and descriptors with
+`vkCmdPushDescriptorSetWithTemplateKHR`, in the same order as before.
 
-Isso reduz os bytes copiados para o recorder, retira a cópia e o ajuste de
-ponteiros dos WriteDescriptorSet e permite ao driver reutilizar o formato
-do update. É uma otimização nova do port, não foi identificada como recurso
-ativo do release 025. Não altera shaders, imagens, barreiras, readback mode,
-esperas, afinidade ou o driver. Não há medição de ganho de FPS desta mudança.
+This reduces the bytes copied into the recorder, removes the copy and pointer
+fix-up of the WriteDescriptorSets and lets the driver reuse the update
+format. It is a new optimisation in the port; it was not identified as an active
+feature of release 025. It does not change shaders, images, barriers, readback mode,
+waits, affinity or the driver. There is no measurement of an FPS gain from this change.
 
-### Fallback e vida útil
+### Fallback and lifetime
 
-- `TLG_DESCRIPTOR_TEMPLATES=0` preserva o caminho anterior para A/B.
-- Fora do Bionic a política continua desabilitada.
-- Sem entry points, sem push descriptors ou sem bindings, não cria template.
-- Tipo não suportado, limite de payload ou falha de criação mantêm a emissão
-  anterior; não removem o draw nem interrompem o jogo.
-- O pack valida binding, tipo, tamanho de array, array element, `pNext` e
-  ponteiros. Uma diferença usa as escritas originais, sem emitir payload parcial.
-- O template pertence ao pipeline e é destruído antes de seu layout. As
-  closures têm snapshots dos payloads; não dependem das estruturas temporárias
-  do produtor. A troca para gravação direta durante `RecordData` também mantém
-  os dados vivos até o consumo imediato pelo driver.
-- A criação ocorre depois do pipeline layout, incluindo o warm-up. Não muda
-  SPIR-V ou formatos de cache; não requer limpar saves ou caches.
+- `TLG_DESCRIPTOR_TEMPLATES=0` keeps the previous path for A/B.
+- Outside Bionic the policy stays disabled.
+- Without entry points, push descriptors or bindings, no template is created.
+- An unsupported type, payload limit or creation failure keeps the previous
+  emission; they do not drop the draw or stop the game.
+- The pack validates binding, type, array size, array element, `pNext` and
+  pointers. A mismatch uses the original writes, without emitting a partial payload.
+- The template belongs to the pipeline and is destroyed before its layout. The
+  closures hold snapshots of the payloads; they do not depend on the producer's
+  temporary structures. Switching to direct recording during `RecordData` also keeps
+  the data alive until the driver consumes it immediately.
+- Creation happens after the pipeline layout, including warm-up. It does not change
+  SPIR-V or cache formats; it does not require clearing saves or caches.
 
-`GPU: descriptor templates policy=on available=1` informa capacidade; não
-prova uso. `BionicDescriptors: template_calls=... legacy_calls=... payload_bytes=...`
-informa a cobertura efetiva por janela. Verificar esses números antes de
-atribuir qualquer diferença de FPS ao caminho novo.
+`GPU: descriptor templates policy=on available=1` reports capability; it does not
+prove use. `BionicDescriptors: template_calls=... legacy_calls=... payload_bytes=...`
+reports the actual coverage per window. Check these numbers before
+attributing any FPS difference to the new path.
 
-O build script agora injeta `TLG_BUILD_COMMIT` no probe, para substituir
-`Build: unknown` por um SHA verificável nos próximos logs.
+The build script now injects `TLG_BUILD_COMMIT` into the probe, replacing
+`Build: unknown` with a verifiable SHA in the next logs.
 
-## Validação
+## Validation
 
-O teste de empacotamento compila o helper de produção com UBSan e verifica
-payloads mistos, arrays, null handles, whole size, fontes alteradas depois do
-snapshot, fronteiras, overflow e rejeição de formatos incompatíveis.
+The packing test builds the production helper with UBSan and checks
+mixed payloads, arrays, null handles, whole size, sources changed after the
+snapshot, boundaries, overflow and rejection of incompatible formats.
 
-O teste de integração compila os métodos reais `BuildDescriptorTemplate` e
-`BindResources` contra os mesmos Vulkan-Headers v1.4.363 do CI
-(commit `6802bb4733b63ed5efd3adb308a6c885ef180ea1`), com driver e scheduler simulados.
-Confere envio direto/diferido, graphics/compute, arrays, tamanho/alinhamento,
-ordem de push constants, snapshot após reuso do produtor, mudança para modo
-direto, templates desabilitados/indisponíveis, erro de criação, descritores
-não suportados, formato diferente, zero bindings e fallback para descriptor sets.
-Não executa comandos na GPU Adreno. O workflow repete esse teste após instalar
-os headers fixados, antes da compilação nativa completa.
+The integration test builds the real `BuildDescriptorTemplate` and
+`BindResources` methods against the same Vulkan-Headers v1.4.363 as CI
+(commit `6802bb4733b63ed5efd3adb308a6c885ef180ea1`), with a simulated driver and scheduler.
+It checks direct/deferred submission, graphics/compute, arrays, size/alignment,
+push constant ordering, snapshot after producer reuse, switching to direct
+mode, disabled/unavailable templates, creation errors, unsupported
+descriptors, a different format, zero bindings and the fallback to descriptor sets.
+It does not run commands on the Adreno GPU. The workflow repeats this test after installing
+the pinned headers, before the full native build.
 
-Referências de API:
+API references:
 
 - https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdPushDescriptorSetWithTemplate.html
 - https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorUpdateTemplateCreateInfo.html
 - https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorUpdateTemplateEntry.html
 
-Validação final: 73 testes host passaram em 55,264 s, sem skips, incluindo
-a integração com os headers fixados. `git diff --check` e `bash -n` do build
-nativo também passaram. Compilação do APK e teste no aparelho são separados
-dessa validação host.
+Final validation: 73 host tests passed in 55.264 s, with no skips, including
+the integration with the pinned headers. `git diff --check` and `bash -n` of the native
+build also passed. Building the APK and testing on the device are separate
+from this host validation.

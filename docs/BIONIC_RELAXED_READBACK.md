@@ -1,95 +1,95 @@
-# Readback Relaxed sem espera na thread de comandos
+# Relaxed readback without waiting on the command thread
 
-## Evidência do log 22
+## Evidence from log 22
 
-O teste de `281421d` confirmou execução direta de draws, zero workers/scanner
-de preparação e orçamento de shaders 2+1. Nas últimas seis janelas de cinco
-segundos, a média de FPS foi 28,55, contra 27,64 no log 21. São execuções
-separadas, sem garantia de percurso e condições térmicas idênticas.
+The test of `281421d` confirmed direct draw execution, zero preparation
+workers/scanner and a 2+1 shader budget. Over the last six five-second
+windows, the average FPS was 28.55, against 27.64 in log 21. These are
+separate runs, with no guarantee of an identical route and thermal conditions.
 
-O diagnóstico identifica `BufferCache::DownloadMemory` como a origem das
-esperas no gameplay: 154–388 chamadas por janela, consumindo aproximadamente
-1,05–1,30 segundo por janela nas seis últimas amostras. Esse método grava a
-cópia e chama `Scheduler::Finish`, bloqueando a thread de comandos enquanto
-a GPU a executa. O limite de oito submissões não aparece como origem dessas
-esperas. Aumentá-lo não corrige a serialização observada.
+The diagnostics identify `BufferCache::DownloadMemory` as the source of the
+waits in gameplay: 154–388 calls per window, consuming roughly
+1.05–1.30 seconds per window in the last six samples. This method records the
+copy and calls `Scheduler::Finish`, blocking the command thread while
+the GPU runs it. The eight-submission limit does not show up as the source of these
+waits. Raising it does not fix the observed serialisation.
 
-Relaxed continua preservando dados da GPU numa falha de escrita da CPU:
-`MemoryTracker::InvalidateRegion` chama o readback se a página tem dados
-modificados pela GPU. A escrita deve preservar os bytes que não sobrescreve.
-Desativar esse download perderia esses bytes.
+Relaxed still preserves GPU data on a CPU write fault:
+`MemoryTracker::InvalidateRegion` calls the readback if the page has data
+modified by the GPU. The write must preserve the bytes it does not overwrite.
+Turning this download off would lose those bytes.
 
-O mecanismo `TLG_DEFERRED_READBACK` existente, introduzido em `63a2197`, já
-deslocava a espera para a thread guest em Precise. Apesar de a variável estar
-ativada no launcher, o teste de modo o desativava completamente em Relaxed.
+The existing `TLG_DEFERRED_READBACK` mechanism, introduced in `63a2197`, already
+moved the wait to the guest thread in Precise. Although the variable was
+enabled in the launcher, the mode check turned it off completely in Relaxed.
 
-## Alteração
+## Change
 
-Habilitar readbacks diferidos em Relaxed exclusivamente no Bionic nativo,
-respeitando `TLG_DEFERRED_READBACK=0` e o toggle de comparação já existente.
-Precise e os padrões dos outros sistemas continuam com suas políticas.
+Enable deferred readbacks in Relaxed only on native Bionic,
+honouring `TLG_DEFERRED_READBACK=0` and the existing comparison toggle.
+Precise and the defaults of the other systems keep their policies.
 
-1. A thread de comandos registra e submete a cópia dos intervalos modificados.
-2. A thread guest espera pelo tick dessa cópia. A thread de comandos pode
-   continuar processando outros comandos durante a espera.
-3. Em Relaxed, a publicação da cópia é enviada novamente à thread de comandos.
-   Ela revalida a cópia em ordem com os outros usos do cache. Não publica o
-   snapshot diretamente pela thread guest. Os solicitantes de uma mesma cópia
-   compartilham a espera e a publicação por `std::call_once`, sem segurar locks
-   do cache durante a espera.
-4. Após a publicação, cada thread guest faz sua transição de escrita sob o lock
-   da região, pelo método existente `MarkRegionAsCpuModifiedUnlessGpu`. Se a GPU
-   já modificou a página novamente, esse método mantém a proteção: a instrução
-   guest volta a falhar e recupera os novos dados antes de escrever. É a mesma
-   verificação usada pelo caminho Precise.
-5. Se uma nova escrita tornou a cópia obsoleta, o caminho existente recupera
-   os intervalos e usa o download síncrono. O snapshot antigo não é publicado.
+1. The command thread records and submits the copy of the modified ranges.
+2. The guest thread waits for that copy's tick. The command thread can
+   keep processing other commands during the wait.
+3. In Relaxed, publishing the copy is sent back to the command thread.
+   It revalidates the copy in order with the cache's other uses. It does not publish the
+   snapshot directly from the guest thread. Requesters of the same copy
+   share the wait and the publish through `std::call_once`, without holding cache
+   locks during the wait.
+4. After publishing, each guest thread makes its write transition under the region
+   lock, through the existing `MarkRegionAsCpuModifiedUnlessGpu` method. If the GPU
+   has modified the page again, that method keeps the protection: the guest
+   instruction faults again and recovers the new data before writing. It is the same
+   check used by the Precise path.
+5. If a new write made the copy stale, the existing path recovers
+   the ranges and uses the synchronous download. The old snapshot is not published.
 
-A aplicação mantém as verificações por páginas efetivamente copiadas, os
-locks das regiões, a invalidação do staging e a vida útil do staging diferido.
-Falhas dentro da própria thread de comandos continuam síncronas. O modo
-`TLG_HOT_PAGES=1` mantém o caminho síncrono em Relaxed: ele pode deixar páginas
-graváveis sem falhas de proteção, condição incompatível com essa publicação
-posterior. Eager readback e write merge permanecem restritos a Precise.
+The change keeps the checks per actually copied page, the region
+locks, staging invalidation and the lifetime of deferred staging.
+Faults on the command thread itself stay synchronous. The
+`TLG_HOT_PAGES=1` mode keeps the synchronous path in Relaxed: it can leave pages
+writable without protection faults, a condition incompatible with this later
+publishing. Eager readback and write merge stay restricted to Precise.
 
-## Validação
+## Validation
 
-O teste `test_bionic_relaxed_deferred.py` compila os métodos reais
-`ReadMemory`, `FinishDeferredReadback` e `DeferredReadbackEnabled`, usando uma
-fila com thread própria e uma conclusão de GPU controlada. Confere que a
-fila continua progredindo antes da conclusão da GPU, publicação pelo owner,
-preservação de bytes, duas threads compartilhando a cópia, snapshot obsoleto
-antes e depois da conclusão da GPU, falha inline, janela sem dados, variável
-desativada, readbacks Disabled, hot pages e manutenção do caminho Precise e
-da restrição dos outros sistemas.
+The `test_bionic_relaxed_deferred.py` test builds the real methods
+`ReadMemory`, `FinishDeferredReadback` and `DeferredReadbackEnabled`, using a
+queue with its own thread and a controlled GPU completion. It checks that the
+queue keeps progressing before GPU completion, publishing by the owner,
+byte preservation, two threads sharing the copy, a stale snapshot
+before and after GPU completion, inline faults, a window without data, the variable
+turned off, Disabled readbacks, hot pages, and that the Precise path and
+the other systems' restriction are kept.
 
-## Redução de conclusões repetidas, após o log 23
+## Fewer repeated completions, after log 23
 
-O log 23 registrou 3.960 cópias e 7.229 pedidos que compartilharam cópias.
-Antes deste ajuste cada solicitante fazia seu próprio `Semaphore::Wait` e
-enviava um callback de publicação, mesmo que outros solicitantes estivessem
-esperando exatamente o mesmo snapshot. A GPU copiava uma vez, mas o host
-repetia o trabalho de conclusão por solicitante.
+Log 23 recorded 3,960 copies and 7,229 requests that shared copies.
+Before this adjustment each requester did its own `Semaphore::Wait` and
+sent a publish callback, even if other requesters were
+waiting for exactly the same snapshot. The GPU copied once, but the host
+repeated the completion work per requester.
 
-Agora um solicitante espera no driver e pede a publicação pelo owner; os
-demais aguardam essa conclusão compartilhada. O teste com 16 solicitantes
-confere uma espera no driver e uma publicação, mantendo uma requisição
-inicial por solicitante. O teste compila os métodos reais e falha com o
-código anterior. Outro teste compila o método real de transição CPU e
-verifica que uma escrita mais nova da GPU, sob o lock da região, impede
-que a thread guest torne a página gravável.
+Now one requester waits on the driver and asks the owner to publish; the
+others wait for that shared completion. The test with 16 requesters
+checks for one driver wait and one publish, keeping one initial
+request per requester. The test builds the real methods and fails with the
+previous code. Another test builds the real CPU transition method and
+checks that a newer GPU write, under the region lock, prevents
+the guest thread from making the page writable.
 
-O contador `relaxed shared completions` informa os líderes de espera/publicação.
-O tempo de espera acumulado em `BionicPerf` pode cair simplesmente porque
-agora mede uma espera no driver por snapshot; os seguidores esperam no host.
-Isso não representa redução equivalente de trabalho da GPU. Avaliar o ganho
-pelos FPS no mesmo trecho, pelos tempos de CPU e pelos resultados de readback.
-Não altera tamanho da janela, frequência de submissão, resolução, afinidade,
-driver, preparação de draws, write merge ou eager readback.
+The `relaxed shared completions` counter reports the wait/publish leaders.
+The accumulated wait time in `BionicPerf` may drop simply because
+it now measures one driver wait per snapshot; followers wait on the host.
+This does not represent an equivalent reduction in GPU work. Judge the gain
+by the FPS in the same stretch, the CPU times and the readback results.
+It does not change window size, submission frequency, resolution, affinity,
+driver, draw preparation, write merge or eager readback.
 
-Esses testes validam o comportamento de software com mocks. O ganho de FPS,
-a frequência de fallback e o resultado gráfico em Adreno precisam ser
-verificados no aparelho. O launcher habilita os contadores de readback junto
-com `ISS_COMPARE_STATS`, mantendo `TLG_READBACK_STATS=0` como override. Os
-contadores distinguem cópias aplicadas de fallbacks por obsolescência, para
-não atribuir ganho a uma variável que permaneça inoperante.
+These tests validate software behaviour with mocks. The FPS gain,
+the fallback frequency and the graphics result on Adreno need to be
+checked on the device. The launcher enables the readback counters together
+with `ISS_COMPARE_STATS`, keeping `TLG_READBACK_STATS=0` as an override. The
+counters distinguish applied copies from staleness fallbacks, so as
+not to credit a gain to a variable that stays inactive.
