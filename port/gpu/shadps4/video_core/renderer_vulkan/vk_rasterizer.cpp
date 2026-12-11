@@ -4366,7 +4366,10 @@ bool Rasterizer::OnWriteFault(VAddr addr, bool assume_locks, bool nowait) {
         buffer_cache.ExtendWriteFault(addr);
         return true;
     }
-    DrainDrawPipe();
+    {
+        TlgStats::Timer timer{TlgStats::t_write_drain};
+        DrainDrawPipe();
+    }
     if (!InvalidateMemory(addr, 8, assume_locks)) {
         return false;
     }

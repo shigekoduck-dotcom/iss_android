@@ -258,6 +258,7 @@ struct PageManager::Impl {
             TlgStats::gpu_signal_faults.fetch_add(1, std::memory_order_relaxed);
         }
         if (Common::IsWriteError(context)) {
+            TlgStats::write_faults.fetch_add(1, std::memory_order_relaxed);
             TlgStats::Timer timer{TlgStats::t_write_faults};
 #if defined(__ANDROID__) && defined(ISS_ANDROID_BIONIC) && defined(ARCH_ARM64)
             static const bool stores = [] {

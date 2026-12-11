@@ -430,9 +430,11 @@ void VideoOutDriver::Flip(const Request& req) {
         static u64 last_copy_cpu, last_copy_sys, last_copy_flt;
         const u64 copy_cpu = TlgStats::t_copy_cpu.load(), copy_sys = TlgStats::copy_sys_us.load(),
                   copy_flt = TlgStats::copy_minflt.load();
-        static u64 last_proc_flt, last_copy_ns, last_copy_bytes, last_rf, last_trf, last_twf;
+        static u64 last_proc_flt, last_copy_ns, last_copy_bytes, last_rf, last_trf, last_twf,
+            last_wf, last_twd;
         const u64 rf = TlgStats::read_faults.load(), trf = TlgStats::t_read_faults.load(),
-                  twf = TlgStats::t_write_faults.load();
+                  twf = TlgStats::t_write_faults.load(), wf = TlgStats::write_faults.load(),
+                  twd = TlgStats::t_write_drain.load();
         // tlg: every frame over 40 ms after the first, at most 10 per 5 s window.
         static bool primed = false;
         static u32 stalls_shown = 0;
@@ -456,10 +458,14 @@ void VideoOutDriver::Flip(const Request& req) {
         }
         std::copy(std::begin(wait_now), std::end(wait_now), std::begin(last_wait));
         if (stall) {
-            std::printf("       fault handlers: %llu read faults %.1f ms, write faults %.1f ms\n",
+            std::printf("       fault handlers: %llu read faults %.1f ms, %llu write faults %.1f ms "
+                        "(of which waiting for queued draws %.1f ms)\n",
                         static_cast<unsigned long long>(rf - last_rf), (trf - last_trf) / 1e6,
-                        (twf - last_twf) / 1e6);
+                        static_cast<unsigned long long>(wf - last_wf), (twf - last_twf) / 1e6,
+                        (twd - last_twd) / 1e6);
         }
+        last_wf = wf;
+        last_twd = twd;
         last_rf = rf;
         last_trf = trf;
         last_twf = twf;
