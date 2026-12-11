@@ -857,6 +857,12 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
     return true;
 }
 
+// tlg: why cached pipelines are skipped at warm-up (they compile in game: new-area stutter).
+namespace {
+struct StaleCounts { u32 version, meta, shader_meta, spirv, permutation, compute; };
+StaleCounts stale_counts{};
+} // namespace
+
 bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
     sel.graphics_key.Deserialize(ar);
 
@@ -873,6 +879,7 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta,
                                            fmt::format("{:#018x}", hash), meta_blob);
         if (meta_blob.empty()) {
+            ++stale_counts.meta;
             return false;
         }
 
@@ -916,6 +923,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
     spec.info = &program->info;
     size_t perm_idx{};
     if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx)) {
+        ++stale_counts.shader_meta;
         return false;
     }
 
@@ -924,6 +932,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
                                        fmt::format("{:#018x}_{}", program->info.pgm_hash, perm_idx),
                                        spv);
     if (spv.empty()) {
+        ++stale_counts.spirv;
         return false;
     }
 
@@ -948,6 +957,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
                             "Cached permutation {} of {}_{:x} conflicts with index {}, skipping "
                             "preload",
                             perm_idx, program->info.hw_stage, program->info.pgm_hash, idx);
+                ++stale_counts.permutation;
                 return false;
             }
             module = it->module;
@@ -1123,6 +1133,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
             u32 version{};
             pldata.Read(version);
             if (version != Serialization::PipelineKeyVersion) {
+                ++stale_counts.version;
                 return;
             }
 
@@ -1132,6 +1143,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
             bool result{};
             if (is_compute) {
                 result = LoadComputePipeline(ar);
+                stale_counts.compute += !result;
             } else {
                 result = LoadGraphicsPipeline(ar);
             }
@@ -1171,6 +1183,12 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     if (num_total_pipelines > num_pipelines) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
                     num_total_pipelines - num_pipelines);
+        std::printf("Pipeline warm-up skipped %u: old format %u, missing shader info %u, "
+                    "unreadable shader info %u, missing SPIR-V %u, permutation conflict %u, "
+                    "compute %u\n",
+                    num_total_pipelines - num_pipelines, stale_counts.version, stale_counts.meta,
+                    stale_counts.shader_meta, stale_counts.spirv, stale_counts.permutation,
+                    stale_counts.compute);
     }
 
     Storage::DataBase::Instance().FinishPreload();

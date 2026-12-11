@@ -28,7 +28,7 @@ class FullscreenCase {
  static class Prefs implements SharedPreferences {
   Boolean enabled=null;boolean fsr3=false, sharpen=true;String mode="stretch",resolution="native",fsrMode=null;int oldFsrPreset=1, sharpness=25;
   public boolean getBoolean(String k,boolean fallback){if(k.equals("fsr3"))return fsr3;if(k.equals("fsr3_sharpen_enabled"))return sharpen;assert k.equals("fullscreen");return enabled==null?fallback:enabled;}
-  public String getString(String k,String fallback){if(k.equals("internal_res"))return resolution;if(k.equals("fsr3_mode"))return fsrMode;assert k.equals("display_mode");return mode;}
+  public String getString(String k,String fallback){if(k.equals("internal_res"))return resolution;if(k.equals("fsr3_mode"))return fsrMode;if(k.equals("hud_res"))return fallback;assert k.equals("display_mode");return mode;}
   public int getInt(String k,int fallback){if(k.equals("fsr3_sharpness_pct"))return sharpness;assert k.equals("fsr3_preset");return oldFsrPreset;}
  }
  static class BionicVideoSettings {

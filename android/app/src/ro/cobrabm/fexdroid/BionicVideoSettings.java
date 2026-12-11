@@ -44,6 +44,12 @@ final class BionicVideoSettings {
  static String outputResolution(android.content.SharedPreferences prefs){
   String patch=prefs.getString("internal_res","native");
   if(prefs.getBoolean("fsr3",false))return "1280x720";
+  // HUD and menus are composed at the output resolution, the 3D scene at the internal one.
+  String hud=prefs.getString("hud_res","auto");
+  if("1080p".equals(hud))return "1920x1080";
+  if("900p".equals(hud))return "1600x900";
+  if("720p".equals(hud))return "1280x720";
+  if("540p".equals(hud))return "960x540";
   return "720p".equals(patch)?"1280x720":"900p".equals(patch)?"1600x900":"1920x1080";
  }
  static String internalPatchName(String key){
@@ -150,6 +156,21 @@ final class BionicVideoSettings {
    }
    public void onNothingSelected(android.widget.AdapterView<?> parent){}
   });l.addView(resolutionPatch);
+  TextView hudLabel=new TextView(activity);hudLabel.setText(AppLanguage.text("HUD and menu resolution","Resolução do HUD e menus"));hudLabel.setPadding(0,16,0,8);l.addView(hudLabel);
+  Spinner hudRes=new Spinner(activity);
+  String[] hudKeys={"auto","1080p","900p","720p","540p"};
+  String[] hudModes={AppLanguage.text("Automatic (1080p, 720p with the 720p patch)","Automático (1080p; 720p com o patch 720p)"),"1920 × 1080","1600 × 900","1280 × 720","960 × 540"};
+  hudRes.setAdapter(new ArrayAdapter<String>(activity,android.R.layout.simple_spinner_dropdown_item,hudModes));
+  String hudSelected=prefs.getString("hud_res","auto");
+  int hudIndex=0;for(int i=0;i<hudKeys.length;i++)if(hudKeys[i].equals(hudSelected))hudIndex=i;
+  hudRes.setSelection(hudIndex);
+  hudRes.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+   public void onItemSelected(android.widget.AdapterView<?> parent,android.view.View view,int pos,long id){
+    if(pos>=0&&pos<hudKeys.length)prefs.edit().putString("hud_res",hudKeys[pos]).apply();
+   }
+   public void onNothingSelected(android.widget.AdapterView<?> parent){}
+  });l.addView(hudRes);
+  TextView hudNote=new TextView(activity);hudNote.setText(AppLanguage.text("The 3D scene renders at the internal resolution above; the HUD, text and menus are drawn at this one. Sharp HUD with a lighter scene, e.g. 540p game with a 1080p HUD. No recompile needed. With FSR on, FSR picks 720p.","A cena 3D usa a resolução interna acima; HUD, textos e menus usam esta. HUD nítido com cena leve, ex.: jogo 540p com HUD 1080p. Não recompila. Com FSR ligado, o FSR usa 720p."));l.addView(hudNote);
   TextView resolutionLocked=new TextView(activity);
   resolutionLocked.setText(AppLanguage.text(
     "FSR manages its own 360p/540p resolution patch automatically; disable FSR to select a manual resolution patch.",
