@@ -51,17 +51,17 @@ final class BionicGraphicsSettings {
   TextView intro=new TextView(a);intro.setText(AppLanguage.text("Lower settings give more FPS. Changes apply the next time the game starts.","Configurações menores dão mais FPS. As mudanças valem no próximo início do jogo."));content.addView(intro);
   SeekBar texture=slider(a,content,pad,AppLanguage.text("Texture quality","Qualidade das texturas"),
    AppLanguage.text("Lower samples smaller texture levels: less memory bandwidth, the biggest win on phones. Textures look softer.","Menor usa níveis menores das texturas: menos banda de memória, o maior ganho em celulares. Texturas ficam mais suaves."),p,"gfx_texture");
-  // Shadow, draw distance, world detail and fewer effects drive a God of War III hook
-  // (port/src/view_hook.h, CUSA01623 only): on inFAMOUS they never reached the game, so they are
-  // kept out of sight until inFAMOUS has its own hook.
+  // World detail needs a code hook (the quality floor stub, view_hook.h) that the ahead-of-time
+  // game code cannot take, so it stays out of sight. Shadow, draw distance and fewer effects are
+  // data the probe finds and writes (TLG_VIEW_DATA); the log says "Draw distance (data only)".
   LinearLayout gow3Only=new LinearLayout(a);gow3Only.setOrientation(1);
-  SeekBar shadow=slider(a,gow3Only,pad,AppLanguage.text("Shadow quality","Qualidade das sombras"),
+  SeekBar shadow=slider(a,content,pad,AppLanguage.text("Shadow quality","Qualidade das sombras"),
    AppLanguage.text("Lower uses fewer shadow cascades, so distant shadows fade out sooner and shadow passes cost less.","Menor usa menos cascatas de sombra: sombras distantes somem antes e custam menos."),p,"gfx_shadow");
-  SeekBar distance=slider(a,gow3Only,pad,AppLanguage.text("Draw distance","Distância de visão"),
+  SeekBar distance=slider(a,content,pad,AppLanguage.text("Draw distance","Distância de visão"),
    AppLanguage.text("Lower switches buildings and objects to simpler models closer to you.","Menor troca prédios e objetos por modelos mais simples mais perto de você."),p,"gfx_distance");
   SeekBar detail=slider(a,gow3Only,pad,AppLanguage.text("World detail","Detalhe do mundo"),
    AppLanguage.text("Keeps the game on its lighter detail levels (fewer objects and lights). Very low can make textures stream back in slowly.","Mantém o jogo nos níveis de detalhe mais leves (menos objetos e luzes). Muito baixa pode fazer texturas demorarem a voltar."),p,"gfx_detail");
-  Switch effects=new Switch(a);effects.setText(AppLanguage.text("Fewer crowds and particles in heavy scenes","Menos multidão e partículas em cenas pesadas"));effects.setChecked(p.getBoolean("gfx_fewer_effects",false));effects.setPadding(0,pad,0,0);gow3Only.addView(effects);
+  Switch effects=new Switch(a);effects.setText(AppLanguage.text("Fewer crowds and particles in heavy scenes","Menos multidão e partículas em cenas pesadas"));effects.setChecked(p.getBoolean("gfx_fewer_effects",false));effects.setPadding(0,pad,0,0);content.addView(effects);
   ScrollView scroll=new ScrollView(a);scroll.addView(content);
   new AlertDialog.Builder(a).setTitle(AppLanguage.text("Graphics quality","Qualidade gráfica")).setView(scroll)
    .setNeutralButton(AppLanguage.text("Defaults","Padrão"),(d,w)->{p.edit().putInt("gfx_texture",0).putInt("gfx_shadow",0).putInt("gfx_distance",0).putInt("gfx_detail",0).putBoolean("gfx_fewer_effects",false).commit();if(updated!=null)updated.run();})

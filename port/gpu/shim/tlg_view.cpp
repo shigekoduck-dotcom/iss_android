@@ -30,6 +30,10 @@ alignas(16) float fade_inverse = 1.0f;
 alignas(16) volatile int32_t quality_floor = 0;
 // The level the automatic quality (tlg_quality.h) wants as the lowest, set by the view thread.
 std::atomic<int> auto_level{0};
+// Where the game's data is: the 1.07 eboot's addresses (view_hook.h), or the ones the probe found
+// by their contents in another build (tlg_view_attach_layout; 0 = not found, left alone).
+uint32_t lod_table_at = TLG_VIEW_LOD_TABLE, bands_at = TLG_VIEW_BANDS, near_at = TLG_VIEW_NEAR_CLIP,
+         far_at = TLG_VIEW_FAR_CLIP, level_at = TLG_VIEW_LEVEL, state_at = TLG_VIEW_STATE;
 
 void Put(uint32_t at, float value) {
     float current;
@@ -59,7 +63,7 @@ void Apply() {
     const auto& s = TlgSettings::Get();
     const float scale = TlgView::ClampLodScale(s.lod_scale);
     for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
-        Put(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE, tlg_view_lod_original[r] * scale);
+        Put(lod_table_at + r * TLG_VIEW_LOD_STRIDE, tlg_view_lod_original[r] * scale);
     }
     // Shadow quality: row r takes the shadow cascade field (+4) of row r + shadow_level, from the
     // values the game shipped (read once), so the LOD distances are left alone.
@@ -67,36 +71,36 @@ void Apply() {
     static bool cascades_read = false;
     if (!cascades_read) {
         for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
-            std::memcpy(&cascades[r], image + TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + 4, 4);
+            std::memcpy(&cascades[r], image + lod_table_at + r * TLG_VIEW_LOD_STRIDE + 4, 4);
         }
         cascades_read = true;
     }
     const unsigned shadow = unsigned(std::clamp(s.shadow_level.load(), 0, TlgQuality::MaxLevel));
     for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
-        PutInt(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + 4,
+        PutInt(lod_table_at + r * TLG_VIEW_LOD_STRIDE + 4,
                cascades[std::min(r + shadow, TLG_VIEW_LOD_ROWS - 1)]);
     }
     const int cull = s.dyn_cull;
     for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS; ++r) {
-        PutInt(TLG_VIEW_LOD_TABLE + r * TLG_VIEW_LOD_STRIDE + TLG_VIEW_CULL_OFFSET,
+        PutInt(lod_table_at + r * TLG_VIEW_LOD_STRIDE + TLG_VIEW_CULL_OFFSET,
                cull == 1 ? 0 : cull == 2 ? tlg_view_cull_performance[r] : tlg_view_cull_original[r]);
     }
     for (unsigned b = 0; b < TLG_VIEW_BAND_COUNT; ++b) {
-        Put(TLG_VIEW_BANDS + 4 * b, TlgView::ClampBand(s.lod_bands[b]));
+        if (bands_at) Put(bands_at + 4 * b, TlgView::ClampBand(s.lod_bands[b]));
     }
-    Put(TLG_VIEW_NEAR_CLIP, TlgView::ClampNearClip(s.near_clip));
-    Put(TLG_VIEW_FAR_CLIP, TlgView::ClampFarClip(s.far_clip));
+    if (near_at) Put(near_at, TlgView::ClampNearClip(s.near_clip));
+    if (far_at) Put(far_at, TlgView::ClampFarClip(s.far_clip));
     region_params[0] = TlgView::ClampRegionLod(s.region_lod);
     fade_inverse = 1.0f / TlgView::ClampRegionFade(s.region_fade);
     // The level the game lowers one step a frame is held at the floor by the stub; a level below
     // the floor (the floor was just raised) is lifted here, once.
     const int32_t floor_level = std::clamp<int32_t>(std::max<int32_t>(s.quality_floor, auto_level.load()), 0, TlgQuality::MaxLevel);
     quality_floor = floor_level;
-    if (floor_level > 0) {
+    if (floor_level > 0 && level_at) {
         int32_t level;
-        std::memcpy(&level, image + TLG_VIEW_LEVEL, 4);
+        std::memcpy(&level, image + level_at, 4);
         if (level < floor_level) {
-            std::memcpy(image + TLG_VIEW_LEVEL, &floor_level, 4);
+            std::memcpy(image + level_at, &floor_level, 4);
         }
     }
 }
@@ -113,6 +117,23 @@ extern "C" uintptr_t tlg_view_floor_address(void) {
 
 extern "C" uintptr_t tlg_view_fade_inverse(void) {
     return reinterpret_cast<uintptr_t>(&fade_inverse);
+}
+
+// Another eboot build (inFAMOUS 1.00 on Android): only the data the probe found by its contents,
+// no code hooks (the game code is compiled ahead of time). The LOD table carries draw distance,
+// shadow cascades and the particle/crowd drop column; the band distances follow draw distance.
+extern "C" void tlg_view_attach_layout(unsigned char* guest_image, uint32_t lod_table, uint32_t bands) {
+    lod_table_at = lod_table;
+    bands_at = bands;
+    near_at = far_at = level_at = state_at = 0;
+    image = guest_image;
+    Apply();
+    const auto& s = TlgSettings::Get();
+    std::printf("Draw distance (data only): LOD table 0x%x, bands 0x%x; LOD scale %.2f, shadow level %d, "
+                "dropped objects %d, texture LOD bias %+.2f\n",
+                lod_table, bands, s.lod_scale.load(), s.shadow_level.load(), s.dyn_cull.load(),
+                s.mip_lod_bias.load());
+    TlgSettings::Get().view_supported = true;
 }
 
 extern "C" void tlg_view_attach(unsigned char* guest_image) {
@@ -163,11 +184,11 @@ extern "C" void tlg_view_start(void) {
                                              frame_delta ? double(draw_delta) / double(frame_delta) : 0.0);
             }
             Apply();
-            if (!log_levels) {
+            if (!log_levels || !level_at || !state_at) {
                 continue;
             }
             int level;
-            std::memcpy(&level, image + TLG_VIEW_LEVEL, 4);
+            std::memcpy(&level, image + level_at, 4);
             if (level >= 0 && level < int(TLG_VIEW_LOD_ROWS)) {
                 ++seen[level];
                 last_level = level;
@@ -176,7 +197,7 @@ extern "C" void tlg_view_start(void) {
             // rewound each frame, so the sample is a random point of the frame: the window's maximum counts.
             auto word = [](uint32_t offset) {
                 uint32_t value;
-                std::memcpy(&value, image + TLG_VIEW_STATE + offset, 4);
+                std::memcpy(&value, image + state_at + offset, 4);
                 return value;
             };
             const uint32_t start_a = word(0xb8 + 8 * (word(0xe0) & 1)), start_b = word(0xe8 + 8 * (word(0x110) & 1));

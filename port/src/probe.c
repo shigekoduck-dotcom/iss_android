@@ -1,5 +1,6 @@
 /* Minimal x86-64 native loader experiment. Not a PS4 emulator or game port. */
 #define _GNU_SOURCE
+#include <float.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1262,6 +1263,49 @@ extern void tlg_view_start(void);
 
 /* Draw distance, LOD and clip planes (src/view_hook.h): the menu's values reach the game's data
  * through tlg_view_attach; the regions' LOD_ADJUST and FADE_DISTANCE go through four stubs. */
+#ifdef __ANDROID__
+extern void tlg_view_attach_layout(unsigned char *guest_image, uint32_t lod_table, uint32_t bands);
+/* The 21-row LOD table (view_hook.h: lod factor and drop column as shipped), in writable data only
+ * (the menu writes it live). Exactly one match, or 0. */
+static uint32_t view_find_lod_table(Segment *segments, uint64_t count) {
+    const uint64_t span = (uint64_t)TLG_VIEW_LOD_ROWS * TLG_VIEW_LOD_STRIDE;
+    uint32_t found = 0;
+    unsigned hits = 0;
+    for (uint64_t i = 0; i < count; ++i) {
+        if (!(segments[i].flags & 2) || segments[i].size < span) continue;
+        const uint64_t end = segments[i].address + segments[i].size - span;
+        for (uint64_t at = (segments[i].address + 3) & ~3ull; at <= end; at += 4) {
+            int ok = 1;
+            for (unsigned r = 0; r < TLG_VIEW_LOD_ROWS && ok; ++r) {
+                float lod;
+                int32_t drop;
+                memcpy(&lod, image + at + r * TLG_VIEW_LOD_STRIDE, 4);
+                memcpy(&drop, image + at + r * TLG_VIEW_LOD_STRIDE + TLG_VIEW_CULL_OFFSET, 4);
+                ok = lod == tlg_view_lod_original[r] && drop == tlg_view_cull_original[r];
+            }
+            if (ok) { found = (uint32_t)at; ++hits; }
+        }
+    }
+    if (hits > 1) printf("Draw distance: %u LOD table candidates, none used\n", hits);
+    return hits == 1 ? found : 0;
+}
+/* The six LOD band distances followed by FLT_MAX, writable data only. Exactly one match, or 0. */
+static uint32_t view_find_bands(Segment *segments, uint64_t count) {
+    const uint64_t span = 4ull * (TLG_VIEW_BAND_COUNT + 1);
+    uint32_t found = 0;
+    unsigned hits = 0;
+    for (uint64_t i = 0; i < count; ++i) {
+        if (!(segments[i].flags & 2) || segments[i].size < span) continue;
+        const uint64_t end = segments[i].address + segments[i].size - span;
+        for (uint64_t at = (segments[i].address + 3) & ~3ull; at <= end; at += 4) {
+            int ok = 1;
+            for (unsigned b = 0; b < TLG_VIEW_BAND_COUNT && ok; ++b) ok = tlg_view_float_is(image, (uint32_t)(at + 4 * b), tlg_view_band_original[b]);
+            if (ok && tlg_view_float_is(image, (uint32_t)(at + 4 * TLG_VIEW_BAND_COUNT), FLT_MAX)) { found = (uint32_t)at; ++hits; }
+        }
+    }
+    return hits == 1 ? found : 0;
+}
+#endif
 static void install_view_tuning(const char *app0, Segment *segments, uint64_t count, uint64_t size) {
     /* IMPORTANT: the pre-existing signature test alone matched CUSA00004.
      * On ARM64/FEX this accidentally installed GoW III x86 code stubs inside
@@ -1271,6 +1315,22 @@ static void install_view_tuning(const char *app0, Segment *segments, uint64_t co
     snprintf(path, sizeof(path), "%s/sce_sys/param.sfo", app0 ? app0 : ".");
     sfo_value(path, "TITLE_ID", serial, sizeof(serial), NULL);
     sfo_value(path, "APP_VER", version, sizeof(version), NULL);
+#ifdef __ANDROID__
+    /* inFAMOUS on Android (1.00 eboot, AOT game code): no code stubs; the LOD table and band
+     * distances are found by their contents in the writable data and kept equal to the menu. */
+    if (!strcmp(serial, "CUSA00004") || !strcmp(serial, "CUSA00223") || !strcmp(serial, "CUSA00263")) {
+        const char *off = getenv("TLG_VIEW_DATA");
+        if (off && off[0] == '0') return;
+        const uint32_t lod = view_find_lod_table(segments, count);
+        const uint32_t bands = view_find_bands(segments, count);
+        if (!lod) {
+            printf("Draw distance: unavailable (LOD table not found in this build)\n");
+            return;
+        }
+        tlg_view_attach_layout(image, lod, bands);
+        return;
+    }
+#endif
     if (strcmp(serial, "CUSA01623") || strcmp(version, "01.02")) return;
     if (!mapped(segments, count, TLG_VIEW_LOD_TABLE, TLG_VIEW_LOD_ROWS * TLG_VIEW_LOD_STRIDE) ||
         !mapped(segments, count, TLG_VIEW_BANDS, 4 * TLG_VIEW_BAND_COUNT) ||
