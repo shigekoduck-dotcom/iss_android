@@ -34,13 +34,11 @@ static const float tlg_view_lod_original[TLG_VIEW_LOD_ROWS] = {
     0.2f, 0.2f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
 static const float tlg_view_band_original[TLG_VIEW_BAND_COUNT] = {400.0f, 750.0f, 1500.0f,
                                                                    3500.0f, 6000.0f, 15000.0f};
-/* Column +0x10 as shipped, and the "performance" curve (drops start at level 11). The share is out of
- * 0x400. Performance never drops more than half until the game's own curve does (levels 19-20), so
- * some smoke and power particles always stay visible. */
+/* Column +0x10 as shipped, and the "performance" curve (drops start at level 11). */
 static const int32_t tlg_view_cull_original[TLG_VIEW_LOD_ROWS] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8, 0x20, 0x80, 0x200, 0x300, 0x3e0};
 static const int32_t tlg_view_cull_performance[TLG_VIEW_LOD_ROWS] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20, 0x40, 0x80, 0xc0, 0x100, 0x140, 0x180, 0x1c0, 0x300, 0x3e0};
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20, 0x80, 0x100, 0x200, 0x2c0, 0x300, 0x340, 0x380, 0x3a0, 0x3e0};
 #define TLG_VIEW_NEAR_ORIGINAL 10.0f
 #define TLG_VIEW_FAR_ORIGINAL 1.0e7f
 
