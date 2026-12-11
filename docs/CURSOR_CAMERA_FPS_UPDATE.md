@@ -27,11 +27,3 @@ Download `renderer-v2-camera-linux-update.zip` from the release above. Close the
 ### Validation
 
 Windows: exact-release Renderer v2 build; overlay-context and five-value FPS dropdown checks; generated camera hook execution and signature rejection; both pitch boundaries and both pan directions; zoom, neutral, reversal, small-input, moving-pitch and invalid-value exclusions; frozen launcher selftest; combined-checkbox off/on/off checks across all four Renderer v2 presets. Linux CI adds a portable generated-bridge execution test using synthetic instruction fixtures, requiring no game dump. Linux build and packaging succeeded; see the linked CI run for results.
-
-## Português (Brasil)
-
-**Atualização:** as duas opções agora estão reunidas em **Camera improvements (1.5x + slowdown fix)** na aba Mods. Uma única caixa ativa o aumento de 50% na velocidade da câmera e evita a perda de velocidade horizontal nas diagonais fortes ao atingir o limite vertical, sem zoom. As seleções antigas de Camera speed 1.5x são mantidas.
-
-A redução de velocidade durante a mira com zoom permanece. Os limites verticais e a aceleração inicial continuam ativos. A compilação e os testes do Windows passaram, e o jogador confirmou a rotação diagonal rápida sem zoom. O pacote Linux foi compilado e passou nos testes automatizados e de inicialização do launcher. A validação de gameplay no Linux permanece pendente. Os ZIPs Windows e Linux estão disponíveis no link de download acima.
-
-Inclui as correções anteriores do cursor invisível, da aba Desempenho (30, 60, 120, 240 e Sem limite) e do empacotamento ICU do launcher Windows. Não inclui arquivos proprietários do jogo. Não use o ZIP Windows no Linux.

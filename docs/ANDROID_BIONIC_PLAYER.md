@@ -1,91 +1,88 @@
-# Interface Android Bionic — inFAMOUS Second Son 0.1
+# Android Bionic interface — Shigeko 0.1
 
-A tela inicial reúne seleção de pasta, instalação de jogo/atualização por PKG,
-vídeo e patches, BloodFrame, HUD, controles e transferência de saves.
+The home screen brings together folder selection, game/update installation from a PKG,
+video and patches, BloodFrame, HUD, controls and save transfer.
 
 ## PKG
 
-Selecione um PKG local e uma pasta vazia para o jogo base. A extração ocorre
-diretamente nessa pasta, sem duplicar o PKG. Arquivos em nuvem precisam ser
-baixados primeiro. A atualização usa a pasta selecionada e exige o mesmo TITLE_ID;
-os arquivos correspondentes são substituídos. Em caso de falha, os arquivos já
-extraídos permanecem na pasta para inspeção. O extrator não instala firmware nem
-fornece chaves para pacotes protegidos. Saves continuam na área de dados do app.
+Select a local PKG and an empty folder for the base game. Extraction happens
+straight into that folder, without duplicating the PKG. Cloud files must be
+downloaded first. An update uses the selected folder and requires the same TITLE_ID;
+the matching files are replaced. If it fails, the files already
+extracted stay in the folder for inspection. The extractor does not install firmware or
+provide keys for protected packages. Saves stay in the app's data area.
 
-## Menu dentro do jogo
+## In-game menu
 
-Toque na pequena barra da borda esquerda, deslize dessa borda para a direita ou
-pressione Voltar/Guide no controle. O menu oferece retomar, reiniciar, vídeo,
-BloodFrame, HUD, controles, edição/restauração do layout e sair. O jogo continua
-executando enquanto o menu está aberto; a entrada de controle é liberada.
-No controle físico, direções navegam, A confirma e B fecha.
+Tap the small bar on the left edge, swipe from that edge to the right, or
+press Back/Guide on the controller. The menu offers resume, restart, video,
+BloodFrame, HUD, controls, layout editing/restore and quit. The game keeps
+running while the menu is open; controller input is released.
+On a physical controller, directions navigate, A confirms and B closes.
 
 ## BloodFrame / Lossless Scaling
 
-Importe a **Lossless.dll da sua própria instalação do Lossless Scaling**.
-Selecione desligado, 2×, 3× ou 4×, escala de fluxo óptico, modo desempenho e FP16.
-As alterações são lidas entre quadros; a engine aquece o histórico antes de gerar.
-A API mantém o driver Vulkan escolhido pelo jogo. Adreno 830 com Turnip Gen8 usa
-o mesmo caminho de sincronização por host corrigido no port GoW3.
-Em caso de falha de inicialização a apresentação continua sem geração; consulte o log.
-Não se incluem Lossless.dll nem seus shaders no APK.
+Import the **Lossless.dll from your own Lossless Scaling installation**.
+Choose off, 2×, 3× or 4×, optical-flow scale, performance mode and FP16.
+Changes are read between frames; the engine warms up its history before generating.
+The API keeps the Vulkan driver chosen by the game. Adreno 830 with Turnip Gen8 uses
+the same host-synchronisation path fixed in the GoW3 port.
+If start-up fails, presentation continues without generation; check the log.
+Lossless.dll and its shaders are not included in the APK.
 
-## HUD e controle
+## HUD and controls
 
-O HUD tem FPS em verde e GPU/CPU em magenta/ciano, em duas linhas. Escolha
-esquerda/centro/direita e topo/centro/base ou arraste o HUD para uma dessas posições.
-Com geração ativa mostra taxas medidas de origem e apresentação. Contadores de
-utilização indisponíveis no sistema aparecem como N/A.
+The HUD shows FPS in green and GPU/CPU in magenta/cyan, on two lines. Choose
+left/centre/right and top/centre/bottom, or drag the HUD to one of those positions.
+With generation on, it shows the measured source and presentation rates. Usage
+counters the system does not provide appear as N/A.
 
-Os controles usam o tema carvão/vermelho/laranja do inFAMOUS. Em **Automático**,
-o runtime lê o contador real de menus do jogo: D-pad e X mantêm suas funções de
-navegação, e o grafite fica suspenso enquanto o menu está aberto. Ao fechar o menu
-por qualquer opção, o mapeamento de gameplay volta sem depender de outro Start.
-Essa leitura é habilitada apenas se duas assinaturas de código e a região de
-memória coincidirem com o executável analisado. Em outra versão, Start/Options
-serve de alternativa; a detecção automática precisa ser confirmada em aparelho.
+The controls use the inFAMOUS charcoal/red/orange theme. In **Automatic**,
+the runtime reads the game's real menu counter: the D-pad and X keep their
+navigation functions, and graffiti is suspended while a menu is open. When the menu
+is closed by any option, the gameplay mapping comes back without needing another Start.
+This reading is only enabled when two code signatures and the memory
+region match the analysed executable. On another version, Start/Options
+is the fallback; automatic detection still needs to be confirmed on a device.
 
-O botão **AUTO / MENU / JOGO** alterna o modo manualmente. No controle físico,
-segure **L1 + R1** e aperte **Start** para alternar sem enviar Start ao jogo.
-Apertar Start normalmente volta ao Automático. O modo do jogo é independente do
-menu de configurações do port (Voltar/Guide).
+The **AUTO / MENU / GAME** button switches the mode manually. On a physical controller,
+hold **L1 + R1** and press **Start** to switch without sending Start to the game.
+Pressing Start normally goes back to Automatic. The game mode is independent of the
+port's settings menu (Back/Guide).
 
-Em gameplay, o D-pad físico e virtual desliza o touchpad progressivamente enquanto
-pressionado; soltar levanta o dedo. A opção pode ser desligada para enviar direções
-normais. **Swipepad na tela**, desligado por padrão, permite arrastar um dedo em
-qualquer direção, com coordenadas absolutas e sem transformar o gesto em clique.
-TOUCH continua pressionando as duas pontas para levantar o carro. O editor permite
-mover/redimensionar também o swipepad e o seletor de modo; o layout persiste.
+In gameplay, the physical and on-screen D-pad swipe the touchpad progressively while
+held; releasing lifts the finger. The option can be turned off to send normal
+directions. **On-screen swipepad**, off by default, lets you drag a finger in
+any direction, with absolute coordinates and without turning the gesture into a click.
+TOUCH still presses both ends to lift the car. The editor can also
+move/resize the swipepad and the mode selector; the layout is saved.
 
-## Idioma, FPS e drivers
+## Language, FPS and drivers
 
-Inglês é o padrão; português pode ser selecionado em Configurações → Idioma.
-As opções de vídeo oferecem metas de 30/60/120/240 FPS e VSync. Metas acima de 60
-precisam de tela/driver compatíveis e desempenho suficiente para a cena.
+The app follows the phone language (English fallback); you can choose another in Settings → Language.
+The video options offer 30/40/45/60/120/240 FPS targets and VSync. Targets above 60
+need a compatible display/driver and enough performance for the scene.
 
-Seleção automática: Turnip Gen8 V38 Patched em Adreno 8xx e Turnip v27.0.0-R1
-em Adreno 6xx/7xx. É possível importar um driver ZIP nas opções de vídeo.
+Automatic selection: Turnip Gen8 V38 Patched on Adreno 8xx and Turnip v27.0.0-R1
+on Adreno 6xx/7xx. You can import a driver ZIP in the video options.
 
-## Atualização para 0.1
+## Updating
 
-O APK usa código interno 8 e mantém pacote/certificado das builds Bionic anteriores.
-Atualize sem limpar os dados para manter saves, drivers importados e configurações.
-A versão glibc permanece separada. O cache de shaders muda automaticamente quando
-necessário; a primeira execução pode recompilar shaders.
+Update without clearing data to keep saves, imported drivers and settings.
+The shader cache changes automatically when needed; the first run after an update may recompile shaders.
 
-## Fullscreen e áudio nativo
+## Fullscreen and native audio
 
-Fullscreen fica disponível diretamente na tela inicial e começa desligado. Desligado,
-a imagem fica em 16:9 e as barras do sistema permanecem visíveis. Ligado, oculta as
-barras e usa o ajuste de imagem selecionado nas opções de vídeo.
+Fullscreen is available directly on the home screen and starts off. When off,
+the image stays at 16:9 and the system bars stay visible. When on, it hides the
+bars and uses the image fit selected in the video options.
 
-O aplicativo é classificado como jogo no manifest Android, como o GoW3. A ativação
-da interface de jogos do fabricante usa essa classificação.
+The app is classified as a game in the Android manifest, like GoW3. The
+manufacturer's game interface uses that classification.
 
-AudioOut e Audio3d enviam seus fluxos ao misturador PCM nativo. A saída para o
-AudioBridge é sempre s16 estéreo a 48 kHz, independentemente do formato de cada
-porta do jogo. O log registra a abertura do FIFO e a primeira saída não silenciosa.
-
+AudioOut and Audio3d send their streams to the native PCM mixer. Output to the
+AudioBridge is always s16 stereo at 48 kHz, regardless of each game
+port's format. The log records the FIFO opening and the first non-silent output.
 
 ### Mobile controls and regional language selection
 

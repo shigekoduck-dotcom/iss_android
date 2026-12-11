@@ -1,128 +1,128 @@
-> Historical Linux/glibc integration notes. For the current Bionic v0.1 release, see [the README](../README.md) and [Bionic player guide](ANDROID_BIONIC_PLAYER.md). Statements below about Bionic not being started describe the earlier glibc stage.
+> Historical Linux/glibc integration notes. For the current release, see [the README](../README.md) and the [Bionic player guide](ANDROID_BIONIC_PLAYER.md). Statements below about Bionic not being started describe the earlier glibc stage.
 
-# inFAMOUS Second Son — plano do port Android
+# inFAMOUS Second Son — Android port plan
 
-Projeto `iss_android` separado dos ports de God of War III e Bloodborne. Base upstream: `HayatoG/iss_pc`, commit `1898d449a7edf506d12ef63445f8fc5432e60105`.
+The `iss_android` project is separate from the God of War III and Bloodborne ports. Upstream base: `HayatoG/iss_pc`, commit `1898d449a7edf506d12ef63445f8fc5432e60105`.
 
-## Estado verificado em 17/10/2026
+## State verified on 17/10/2026
 
-| Etapa | Estado | Evidência/limitação |
+| Stage | State | Evidence/limitation |
 | --- | --- | --- |
-| Ponte `guest_cpu`, FEXCore, TLS e fibras ARM64 | Implementada; compilada | Contextos FEX independentes; testes sintéticos anteriores não substituem teste real com jogo |
-| Biblioteca Vulkan `libtlggpu.so` | Compilada para ARM64 | Mantidas correções do inFAMOUS do PC; ainda sem renderização validada no dispositivo |
-| Loader `iss-probe` glibc | Compilado para ARM64 | Inclui FreeType ARM64; checagem CPUID x86 mantida somente no PC |
-| Launcher Android, controles, sensor para grafite, áudio e bridge de imagem | Compilados/empacotados | Interfaces de dispositivo ainda não validadas no jogo |
-| Rootfs, scripts do jogo e APK | Empacotados/assinados | [Actions Android glibc aprovado](https://github.com/erickmendes22/iss_android/actions/runs/39031239053); assinatura APK v3 verificada |
-| Boot/menu/save/gameplay no Android | **Pendente** | Precisa de teste em aparelho real e logs, sem prometer desempenho |
-| Migração para Bionic | **Não iniciada nesta branch** | Somente após estabilidade glibc |
+| `guest_cpu` bridge, FEXCore, TLS and ARM64 fibers | Implemented; built | Independent FEX contexts; earlier synthetic tests do not replace a real test with the game |
+| Vulkan library `libtlggpu.so` | Built for ARM64 | The PC inFAMOUS fixes are kept; rendering not yet validated on a device |
+| glibc `iss-probe` loader | Built for ARM64 | Includes ARM64 FreeType; the x86 CPUID check is kept on PC only |
+| Android launcher, controls, graffiti sensor, audio and image bridge | Built/packaged | Device interfaces not yet validated in game |
+| Rootfs, game scripts and APK | Packaged/signed | [Android glibc Actions run passed](https://github.com/erickmendes22/iss_android/actions/runs/39031239053); APK v3 signature verified |
+| Boot/menu/save/gameplay on Android | **Pending** | Needs a test on a real device and logs, with no performance promises |
+| Migration to Bionic | **Not started on this branch** | Only after glibc is stable |
 
-## Sequência técnica
+## Technical sequence
 
-1. A camada x86-64 do `iss_pc` usa `guest_cpu`/FEX no host ARM64 Linux/glibc, preservando a execução de PC.
-2. Na primeira etapa Android, a imagem passa por Xvfb/bridge fexdroid até a `Surface` do aplicativo. A substituição desta cadeia por uma apresentação Android/Bionic realmente nativa é uma etapa posterior.
-3. O launcher recebe uma pasta extraída com `eboot.bin` e executa os scripts originais de preparação/vinculação de módulos antes de iniciar `iss-probe`. Nenhum arquivo de jogo é incluído no APK.
-4. O controle Android é publicado num arquivo de estado consumido pelo runtime do inFAMOUS. L3+R3 alterna o modo sensor do grafite, sem modificar a configuração do controle de PC.
-5. O APK da branch `android-glibc` é produzido pelo workflow `.github/workflows/android-glibc.yml`. O artefato é assinado com chave **de desenvolvimento local**; instalações sucessivas podem ter certificados diferentes.
-6. Antes de qualquer alegação de funcionamento, validar instalação limpa, arranque do glibc, `iss-probe`, apresentação Vulkan, controles, grafite, saves, menus e gameplay, nesta ordem.
-7. Somente depois de validar os blocos essenciais, planejar migração Bionic com a mesma semântica de CPU, GPU e HLE.
+1. The x86-64 layer of `iss_pc` uses `guest_cpu`/FEX on the ARM64 Linux/glibc host, keeping PC execution intact.
+2. In the first Android stage, the image goes through Xvfb/the fexdroid bridge to the app's `Surface`. Replacing this chain with truly native Android/Bionic presentation is a later stage.
+3. The launcher takes an extracted folder with `eboot.bin` and runs the original module preparation/linking scripts before starting `iss-probe`. No game files are included in the APK.
+4. The Android controller state is published to a state file consumed by the inFAMOUS runtime. L3+R3 toggles graffiti sensor mode without changing the PC controller configuration.
+5. The `android-glibc` branch APK is produced by the `.github/workflows/android-glibc.yml` workflow. The artifact is signed with a **local development** key; successive installs may have different certificates.
+6. Before any claim that it works, validate a clean install, glibc start-up, `iss-probe`, Vulkan presentation, controls, graffiti, saves, menus and gameplay, in that order.
+7. Only after validating the essential blocks, plan the Bionic migration with the same CPU, GPU and HLE semantics.
 
-## Regras de integração
+## Integration rules
 
-- Não transferir indiscriminadamente endereços, patch de executável, resolução, FPS ou readback específicos de God of War III.
-- Não descartar otimizações e correções exclusivas do `iss_pc`.
-- Não confundir APK gerado em CI com compatibilidade comprovada em dispositivo.
-- Manter a branch `main` separada da integração experimental e preservar créditos/licenças.
-- Não distribuir dumps de jogo, firmware, saves de terceiros ou bibliotecas proprietárias do jogo.
+- Do not blindly carry over God of War III-specific addresses, executable patches, resolution, FPS or readback.
+- Do not drop optimisations and fixes that only `iss_pc` has.
+- Do not confuse an APK built in CI with proven compatibility on a device.
+- Keep the `main` branch separate from the experimental integration and preserve credits/licences.
+- Do not distribute game dumps, firmware, third-party saves or the game's proprietary libraries.
 
-## Falhas de build corrigidas nesta integração
+## Build failures fixed in this integration
 
-- `CPUState` do FEX possui contador de sinais não atribuível. A cópia dos estados de fibras preserva os componentes internos de cada thread.
-- A busca de informações binárias de shaders usa conversões de ponteiros em tempo de execução: funções não são mais declaradas `constexpr` inválidas no Clang ARM64.
-- FreeType usa `ft2build.h` sob o diretório `freetype2` do sysroot ARM64.
-- `cpu_check.c` tem instruções CPUID de x86 e não deve entrar no link do loader ARM64.
+- FEX's `CPUState` has a non-assignable signal counter. Copying the fiber states preserves each thread's internal components.
+- The shader binary-info lookup uses run-time pointer conversions: functions are no longer declared as invalid `constexpr` in ARM64 Clang.
+- FreeType uses `ft2build.h` under the `freetype2` directory of the ARM64 sysroot.
+- `cpu_check.c` has x86 CPUID instructions and must not be linked into the ARM64 loader.
 
-## Correções de inicialização após teste real (17/10/2026)
+## Start-up fixes after a real test (17/10/2026)
 
-O log do primeiro APK parou antes de abrir o jogo: `/rootfs/usr/bin/mkdir: No such file or directory`.
-A causa observável é a seleção de um ELF glibc por `PATH` no `/system/bin/sh` Android,
-não um crash dentro do inFAMOUS. Além disso, o empacotador legado migrava
-`PT_INTERP` para `com.iss.android`, embora o application ID seja `com.daedalus.iss`.
-Esta revisão usa somente `/system/bin` para ferramentas do shell Android,
-repara interpretadores ARM64 do rootfs em cache, valida seus executáveis/ICD e inclui
-`launch.py`, antes ausente. O launcher passa a pré-validar os arquivos originais
-do jogo, executar a preparação do `iss_pc` com glibc explícita e preservar
-as opções gráficas do port PC. Logs identificam agora as etapas de preparação.
+The first APK's log stopped before the game opened: `/rootfs/usr/bin/mkdir: No such file or directory`.
+The observable cause is that Android's `/system/bin/sh` picked a glibc ELF through `PATH`,
+not a crash inside inFAMOUS. In addition, the legacy packager rewrote
+`PT_INTERP` to `com.iss.android`, although the application ID is `com.daedalus.iss`.
+This revision uses only `/system/bin` for the Android shell tools,
+repairs the ARM64 interpreters of the cached rootfs, validates its executables/ICD and includes
+`launch.py`, which was missing. The launcher now pre-validates the game's original files,
+runs the `iss_pc` preparation with an explicit glibc and keeps
+the PC port's graphics options. Logs now identify the preparation stages.
 
-**Estado:** correções de código não equivalem a boot comprovado, menu, renderização,
-controles, áudio ou desempenho em dispositivo. Esses itens continuam pendentes de teste real.
+**State:** code fixes are not proof of boot, menus, rendering,
+controls, audio or performance on a device. Those items still need a real test.
 
-## Vulkan Linux/glibc (Adreno Gen8)
+## Linux/glibc Vulkan (Adreno Gen8)
 
-A primeira build continha a `libvulkan_freedreno.so` do rootfs de fexdroid,
-mas não executava `build_turnip.sh gen8` nem trazia
-`libvulkan_freedreno_gen8.so`. A etapa CI agora compila a variante Gen8
-da Mesa/Turnip com suporte KGSL, suas correções e o ICD Vulkan associado;
-a montagem do APK exige os dois arquivos. O helper ARM64
-`kgsl-chip-id` consulta `/dev/kgsl-3d0`; chip IDs `0x44...`
-selecionam o ICD Gen8. Outros IDs preservam a versão base do rootfs.
-Os arquivos do APK são ELFs Linux/ARM64/glibc, não drivers Android/Bionic.
-Compilação e empacotamento são verificações distintas de inicialização Vulkan
-e renderização em dispositivo, que permanecem pendentes.
+The first build contained the fexdroid rootfs `libvulkan_freedreno.so`,
+but did not run `build_turnip.sh gen8` or include
+`libvulkan_freedreno_gen8.so`. The CI step now builds the Gen8 variant
+of Mesa/Turnip with KGSL support, its fixes and the matching Vulkan ICD;
+APK assembly requires both files. The ARM64 helper
+`kgsl-chip-id` queries `/dev/kgsl-3d0`; chip IDs `0x44...`
+select the Gen8 ICD. Other IDs keep the rootfs base version.
+The APK files are Linux/ARM64/glibc ELFs, not Android/Bionic drivers.
+Building and packaging are separate checks from Vulkan start-up
+and rendering on a device, which remain pending.
 
-## Revisão preventiva do fluxo pós-seleção (17/10/2026)
+## Preventive review of the post-selection flow (17/10/2026)
 
-- **Dados do jogo:** inFAMOUS usa `art/`, não `dvdroot_ps4/` ou `*.psarc`.
-  Preflight verifica arquivos reais do dump (`eboot.bin`, `sce_sys/param.sfo`,
-  `libc.prx`, `libSceFios2.prx`) e acesso a `art/`, sem ler assets de ~33 GB.
-  `prepare.py` passa a relatar categorias e tamanhos sob `art/`.
-- **Parâmetros:** o launcher Android usa o preset do `port/launcher/infamous_run.py`
-  (precise readbacks, write merge, deferred readback, cache 3500 MB,
-  upscaler/jitter/object motion off). Opções `ISS_*` explícitas continuam prioritárias;
-  não aplica presets nem patches de God of War III.
-- **Configuração:** saves, shader cache e `tlg.ini` estão no diretório `issport/user`;
-  `ISS_CONFIG`/`TLG_CONFIG` apontam para o mesmo local.
-- **Reinicialização:** no Android `runtime_restart` volta ao `run-iss.sh` usando
-  `/system/bin/sh` em vez do `bash run.sh` inexistente. Continua sem validação
-  prática de reinicialização no jogo.
-- **Verificação automatizada:** testes com estruturas de pastas artificiais
-  verificam a aceitação de `art/` e a rejeição de um dump incompleto.
-  Não representam teste de gameplay, módulos reais ou GPU física.
+- **Game data:** inFAMOUS uses `art/`, not `dvdroot_ps4/` or `*.psarc`.
+  The preflight checks real dump files (`eboot.bin`, `sce_sys/param.sfo`,
+  `libc.prx`, `libSceFios2.prx`) and access to `art/`, without reading ~33 GB of assets.
+  `prepare.py` now reports categories and sizes under `art/`.
+- **Parameters:** the Android launcher uses the preset from `port/launcher/infamous_run.py`
+  (precise readbacks, write merge, deferred readback, 3500 MB cache,
+  upscaler/jitter/object motion off). Explicit `ISS_*` options still take priority;
+  no God of War III presets or patches are applied.
+- **Configuration:** saves, shader cache and `tlg.ini` are in the `issport/user` directory;
+  `ISS_CONFIG`/`TLG_CONFIG` point to the same place.
+- **Restart:** on Android `runtime_restart` goes back to `run-iss.sh` using
+  `/system/bin/sh` instead of the non-existent `bash run.sh`. A restart in game
+  is still not validated in practice.
+- **Automated checks:** tests with artificial folder structures
+  check that `art/` is accepted and an incomplete dump is rejected.
+  They are not a gameplay test, real modules or a physical GPU.
 
-- **SDL3/áudio:** substituídas as variáveis legadas `SDL_DISKAUDIOFILE`
-  pela API de hints da SDL3: `SDL_AUDIO_DISK_OUTPUT_FILE` aponta para
-  `audio.fifo`, com PCM estéreo S16LE a 48 kHz e escala de tempo zero
-  (a leitura no AudioTrack regula a fila). O código anterior gravaria
-  `sdlaudio.raw` em vez de usar a ponte do Android. A configuração foi
-  conferida contra os hints oficiais SDL3; a reprodução em aparelho
-  ainda precisa de confirmação.
+- **SDL3/audio:** the legacy `SDL_DISKAUDIOFILE` variables were replaced
+  by the SDL3 hints API: `SDL_AUDIO_DISK_OUTPUT_FILE` points to
+  `audio.fifo`, with stereo S16LE PCM at 48 kHz and zero time scale
+  (reading in AudioTrack regulates the queue). The previous code would write
+  `sdlaudio.raw` instead of using the Android bridge. The configuration was
+  checked against the official SDL3 hints; playback on a device
+  still needs confirmation.
 
-## Diagnóstico de bibliotecas glibc (CUSA00004)
+## glibc library diagnosis (CUSA00004)
 
-O dump CUSA00004 superou \`prepare\`, \`link_modules\`, \`content_profile\`
-e \`patches\`. O erro \`libpulsecommon-17.0.so\` (código 127) ocorre no
-linker de \`iss-probe\`, antes da GPU/gameplay. A auditoria \`DT_NEEDED\`
-agora percorre recursivamente bibliotecas presentes no rootfs e as DLLs
-nativas carregadas no Vulkan, copiando apenas as ausentes para um overlay
-Linux ARM64 verificado. A build exige que \`libpulsecommon\` esteja no
-pacote e roda \`ld-linux-aarch64.so.1 --list\` por QEMU como prova de
-resolução da cadeia (sem alegar teste do jogo). O APK faz o mesmo preflight
-no aparelho antes de preparar os 130 MiB do eboot.
+The CUSA00004 dump got past `prepare`, `link_modules`, `content_profile`
+and `patches`. The `libpulsecommon-17.0.so` error (code 127) happens in the
+`iss-probe` linker, before GPU/gameplay. The `DT_NEEDED` audit
+now recursively walks the libraries present in the rootfs and the native
+DLLs loaded in Vulkan, copying only the missing ones into a verified
+Linux ARM64 overlay. The build requires `libpulsecommon` to be in the
+package and runs `ld-linux-aarch64.so.1 --list` through QEMU as proof that
+the chain resolves (without claiming a game test). The APK runs the same preflight
+on the device before preparing the 130 MiB eboot.
 
-## Primeira execução guest/FEX em CUSA00004
+## First guest/FEX run on CUSA00004
 
-O log após reparo das dependências confirma entrada no jogo, Vulkan Adreno
-830, FEX e áudio funcionais até o começo da lógica inFAMOUS. Encontrado
-`NoExec instruction in entry block: 80858C000`, seguido de SIGSEGV (139).
+The log after the dependency repair confirms entering the game, Adreno 830 Vulkan,
+FEX and audio working up to the start of the inFAMOUS logic. Found:
+`NoExec instruction in entry block: 80858C000`, followed by SIGSEGV (139).
 
-O boot havia executado acidentalmente a instalação de hooks de distância/LOD
-específicos de **GoW III CUSA01623 v01.02** em **inFAMOUS CUSA00004 v01.00**.
-A verificação por assinaturas de bytes sem confirmação do jogo permitia a
-correspondência indevida: `Draw distance: ready`. Corrigido com identificação
-do TITLE_ID+APP_VER antes da alteração do executável. Todos os stubs dinâmicos
-gerados para os hooks de GoW agora também entram no registro de regiões
-executáveis FEX, evitando `NoExec` por omissão de registro quando usados no
-jogo correto. A consulta FEX continua recusando páginas desconhecidas e
-registra até seis faltas; não desativa proteção nem permite executar dados.
+The boot had accidentally installed the draw-distance/LOD hooks
+specific to **GoW III CUSA01623 v01.02** into **inFAMOUS CUSA00004 v01.00**.
+Byte-signature checks without confirming the game allowed the
+wrong match: `Draw distance: ready`. Fixed by identifying
+TITLE_ID+APP_VER before changing the executable. All dynamic stubs
+generated for the GoW hooks now also enter the FEX executable-region
+registry, avoiding `NoExec` from a missing registration when used in the
+right game. The FEX lookup still refuses unknown pages and
+logs up to six misses; it does not disable protection or allow executing data.
 
-Essa correção elimina a corrupção comprovável no código do inFAMOUS.
-O sucesso do gameplay ainda depende de teste no dispositivo.
+This fix removes the provable corruption in the inFAMOUS code.
+Gameplay success still depends on a test on the device.

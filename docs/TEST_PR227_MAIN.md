@@ -1,27 +1,27 @@
-# Teste local: main + PR #227
+# Local test: main + PR #227
 
-- Base main: `48022f0` (inclui RX580 #232/#278 e apoio #284).
+- Base main: `48022f0` (includes RX580 #232/#278 and support #284).
 - PR #227: `cba0486c40f3d24040b44af33e60baecbbe9c3a4`.
 - Branch: `feat/test-pr227-main`, worktree `~/decomp/infamous_pc-pr227`.
-- Integração local para teste; não altera a main nem publica release.
+- Local integration for testing; it does not change main or publish a release.
 
-Conflitos resolvidos preservando os diagnósticos de performance da main e as mudanças do PR. No GC em lote, cada imagem é liberada uma única vez e mantém o motivo de descarte nos eventos de diagnóstico. Cache SPIR-V é carregado em todos os caminhos conforme o PR, preservando eventos de tradução/leitura. Readback local permanece opt-in. Os gatilhos e condições de release manual da main foram conferidos.
+Conflicts were resolved keeping main's performance diagnostics and the PR's changes. In batch GC, each image is freed exactly once and keeps its discard reason in the diagnostic events. The SPIR-V cache is loaded on every path as in the PR, keeping the translation/read events. Local readback stays opt-in. The manual release triggers and conditions of main were checked.
 
-## Roteiro
+## Plan
 
-1. Abrir o launcher desta branch e iniciar manualmente com as opções atuais do jogador; as opções experimentais novas continuam nos padrões do PR.
-2. Comparar o mesmo save/cena com a main: FPS, engasgos, fumaça, partículas, luzes, água e fogo. A alteração do tradutor renova a chave de cache; aguardar a compilação inicial antes de comparar desempenho.
-3. Conferir idioma automático e opções detectadas no dump, saves, mods e fechamento normal.
-4. Testar VSync e redimensionamento; não instalar atualização pelo launcher durante este teste da branch.
+1. Open this branch's launcher and start manually with the player's current options; the new experimental options stay at the PR's defaults.
+2. Compare the same save/scene with main: FPS, stutter, smoke, particles, lights, water and fire. The translator change renews the cache key; wait for the initial compilation before comparing performance.
+3. Check automatic language and the options detected in the dump, saves, mods and normal shutdown.
+4. Test VSync and resizing; do not install an update through the launcher during this branch test.
 
-Compilação, testes locais e resultados de gameplay são registrados em `~/decomp/iss_pr227_review/` e nas docs de estado do workspace. O usuário faz a validação visual; nenhum resultado de gameplay é presumido.
+Build, local tests and gameplay results are recorded in `~/decomp/iss_pr227_review/` and in the workspace status docs. The user does the visual validation; no gameplay result is assumed.
 
-## Validação local em 19/10/2026
+## Local validation on 19/10/2026
 
-Build completo Linux com `ISS_LTO=OFF ISS_PGO=off` passou, assim como a suíte C de `build.sh --test-only`, os executáveis `recompiler-fixes-test` (padrões e LDS/WQM desligados), `barrier-merge-test`, `readback-queue-test` e `async-pipeline-cache-test` na RTX2060. Source Qt `--selftest` passou. Python: 601 testes, 84 ignorados e dois erros antigos de importação nos testes de GoW3 (`tlg_launcher_win`, `tlg_assets` ausentes), sem outras falhas. Os arquivos antigos não foram removidos.
+A full Linux build with `ISS_LTO=OFF ISS_PGO=off` passed, as did the C suite of `build.sh --test-only`, the `recompiler-fixes-test` executables (defaults and LDS/WQM off), `barrier-merge-test`, `readback-queue-test` and `async-pipeline-cache-test` on the RTX 2060. Qt source `--selftest` passed. Python: 601 tests, 84 skipped and two old import errors in the GoW3 tests (`tlg_launcher_win`, `tlg_assets` missing), with no other failures. The old files were not removed.
 
-O merge textual deixou duas referências ao campo removido `lazy_programs` nos diagnósticos. Corrigidas mantendo eventos de pedidos e cargas reais do cache. Os binários foram compilados/testados com esse ajuste antes do commit final; o identificador do build pode mostrar o commit de integração com `+dirty`.
+The textual merge left two references to the removed `lazy_programs` field in the diagnostics. They were fixed keeping the request events and real cache loads. The binaries were built and tested with that fix before the final commit; the build identifier may show the integration commit with `+dirty`.
 
-### Limite da hipótese de ballot
+### Limits of the ballot hypothesis
 
-Conferido no backend desta branch: `EmitLoadSharedU64` já calcula o índice com `offset >> 3`. A nova máscara explícita `offset & ~7u` não muda esse índice. O teste novo do PR verifica a forma do IR, não uma diferença no SPIR-V emitido. Manter a mudança na branch permite testar o conjunto solicitado, mas este trecho sozinho não comprova uma correção de piscar. Há outras mudanças no PR que podem alterar a imagem/desempenho; a validação é do usuário jogando.
+Checked in this branch's backend: `EmitLoadSharedU64` already computes the index with `offset >> 3`. The new explicit mask `offset & ~7u` does not change that index. The PR's new test checks the shape of the IR, not a difference in the emitted SPIR-V. Keeping the change on the branch allows testing the requested set, but this part alone does not prove a flicker fix. Other changes in the PR may alter the image/performance; validation is up to the user playing.
