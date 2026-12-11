@@ -258,7 +258,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
-            docs/ARQUIVOS_NECESSARIOS.md
+            docs/REQUIRED_GAME_FILES.md
             .github/scripts/release_notes.sh
             .github/scripts/package_privacy_scan.py
             .github/release-notes/
@@ -300,8 +300,8 @@ jobs:
           **Motion sensor and touchpad** (graffiti, absorbing powers, doors): on a DualShock 4/DualSense they work as is. On other controllers, one tap on **L3+R3** toggles sensor mode (or Share on an Xbox Series): it is the graffiti's spray can: the controller is held sideways, cross/A shakes, R2 sprays and the **left stick aims** the cursor (left/right and up/down; it stays where you let go). **View/Select** is the touchpad click (hold it to absorb smoke, neon...), and **View/Select + right stick** swipes. Keyboard: T/G turn it sideways (the arrow keys aim while held), Y shakes, F sprays (R2), Tab/Backspace click, Tab + arrow keys swipe, Tab + Backspace press both ends (View/Select + R1 on a controller: lifting the car off Reggie). The stick dead zone is in the launcher.
 
           NOTES
-          # The list of game files the player needs (docs/ARQUIVOS_NECESSARIOS.md), before the download.
-          sed '1,/^\[Português\]/d' docs/ARQUIVOS_NECESSARIOS.md >> notes.md
+          # The list of game files the player needs (docs/REQUIRED_GAME_FILES.md), before the download.
+          sed '1d' docs/REQUIRED_GAME_FILES.md >> notes.md
           tag="v$(date -u +%Y.%m.%d)-${short}"
           # A re-run of the same commit finds its release already published: keep it.
           if gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null | grep -qx false; then

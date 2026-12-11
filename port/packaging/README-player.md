@@ -1,76 +1,13 @@
-# inFAMOUS Second Son — port para PC / PC port
+# inFAMOUS Second Son — PC port
 
-Por HayatoG · YouTube: [@hayatog-dev](https://www.youtube.com/@hayatog-dev) · Discord: [discord.gg/UMkdMYZh9g](https://discord.gg/UMkdMYZh9g) · Código: [github.com/HayatoG/iss_pc](https://github.com/HayatoG/iss_pc)
+By HayatoG · YouTube: [@hayatog-dev](https://www.youtube.com/@hayatog-dev) · Discord: [discord.gg/UMkdMYZh9g](https://discord.gg/UMkdMYZh9g) · Code: [github.com/HayatoG/iss_pc](https://github.com/HayatoG/iss_pc)
 
-**Nenhum arquivo do jogo vem neste pacote.** Você precisa da sua própria cópia de inFAMOUS Second Son para PS4. / **No game files are included.** You need your own copy of inFAMOUS Second Son for PS4.
+**No game files are included.** You need your own copy of inFAMOUS Second Son for PS4.
 
-Jogável, em desenvolvimento: o jogo inicia e chega ao gameplay, mas o desempenho ainda é instável e há falhas de imagem conhecidas. / Playable, in development: the game boots and reaches gameplay, but performance is still unstable and there are known graphics glitches.
-
----
-
-## Português
-
-### Arquivos do jogo necessários
-
-Tudo vem do **seu** PS4 (GoldHEN + Itemzflow). Nada disso vai no download. Use **inFAMOUS Second Son CUSA00223 (EUA), jogo base 1.00 com o update 1.07**, montado numa pasta só, com o jogo base e o update por cima. São ~33 GB.
-
-| Arquivo | Vem de | Para quê |
-|---|---|---|
-| `eboot.bin` | update 1.07 | o código do jogo (tem que ser o do 1.07) |
-| `sce_module/libc.prx`, `sce_module/libSceFios2.prx` | update 1.07 | bibliotecas do próprio jogo |
-| `sce_sys/` (`param.sfo`, `playgo-chunk.dat`, `icon0.png`, `pic1.png`) | jogo base (+ `param.sfo` do update) | metadados, instalação e a arte do launcher |
-| `art/` (`cache/`, `movies/`, `ui/`) | base + update | conteúdo do jogo |
-| `playgo.pgm`, `sce_discmap.plt`, `sce_discmap_patch.plt` | base + update | mapa de arquivos e instalação |
-
-**Do firmware do console:** nada. A pasta `system_lib/` fica vazia.
-
-**Como montar a pasta:**
-1. No Itemzflow, faça o dump do jogo (`CUSA00223`) e do update (`CUSA00223-patch`) para um pendrive exFAT.
-2. No PC, copie a pasta do jogo base e depois copie o conteúdo do update **por cima**, substituindo os arquivos.
-3. O `param.sfo` da versão 1.07 fica no PS4 em `/system_data/priv/appmeta/CUSA00223/param.sfo`: copie para o `sce_sys/` da pasta montada.
-
-**PC:** Windows 10 (1903+)/11 64 bits ou Linux x86-64 (glibc 2.39+), placa de vídeo com Vulkan 1.3 (6 GB de VRAM recomendados) e ~33 GB livres.
-
-### Como jogar
-
-1. Extraia o pacote numa pasta qualquer (no Windows, fora do .zip).
-2. Abra **inFAMOUS Second Son** (`inFAMOUS Second Son.exe` no Windows). No Windows, se aparecer "O Windows protegeu o computador", clique em *Mais informações* e depois em *Executar assim mesmo*. O programa não é assinado digitalmente.
-3. Em **Pasta do jogo**, escolha a pasta que tem o `eboot.bin` e clique em **Jogar**.
-
-O launcher tem 10 telas, incluindo **Mods / Cheats** e **Avançado**. O launcher antigo continua na mesma pasta como **inFAMOUS Second Son (classic)**, apenas como opção legada e **sem suporte** (unsupported): ele não é testado e pode não iniciar o jogo nem usar a arte dos botões. Use o launcher principal (Qt), ou o RecompLauncher, que são os caminhos suportados.
-- **Pular vídeo inicial:** na tela **Mods / Cheats**, ative **Skip intro movie**. Isso pula apenas o vídeo de logos antes do menu; não pula as cutscenes da história. Vem desligado por padrão.
-
-- **Idioma do jogo:** por padrão é o do seu sistema ("Automático"); dá para escolher English, Português (Brasil), Español (Latinoamérica), Français (Canada), Türkçe ou Русский na tela **Jogar**. Só funciona se os arquivos do seu jogo tiverem o idioma. A interface do launcher é em português ou inglês.
-- **Saves:** ficam em `user/`, ao lado do jogo. A atualização não apaga nada, mas **extrair o zip novo em outra pasta faz o jogo abrir sem saves** (eles continuam na pasta antiga, em `user/savedata`). Para atualizar sem perder nada, abra **Saves e dados**, faça um backup e escolha uma pasta fixa fora do jogo (a tela copia seus saves para lá); ela também acha saves de outras pastas, importa e exporta `.zip` e faz backup antes de cada partida.
-- **Luzes:** os faróis que piscavam e o brilho que atravessava personagens foram corrigidos (seletor "Brilho das luzes (oclusão)" na tela **Jogar**; padrão 3). Se o brilho das luzes ficar fraco, escolha 0.
-- **Correções experimentais:** a tela **Correções** liga e desliga 12 correções (BP01–BP12) e chaves de diagnóstico. O padrão é o perfil Recomendado; "Como a release anterior" desliga as novas para comparar.
-- **Atualizações:** a tela só verifica se há uma release mais nova e abre a página para baixar; não instala nada.
-
-No Linux, `./install_desktop.sh` adiciona o jogo ao menu de aplicativos.
-
-### Durante o jogo
-- **F10**: contador de FPS · **F1** (ou R3 + L2): menu do port
-- Controles de PS4/PS5, Xbox e 8BitDo via SDL3, por USB ou Bluetooth.
-
-### Sensor de movimento e touchpad
-Para o grafite, absorver poderes (fumaça, neon...), abrir portas e outras cenas de sensor ou touchpad. No DualShock 4/DualSense, o giroscópio e o touchpad funcionam direto.
-- **Modo sensor:** um toque em **L3+R3** juntos liga, outro toque desliga (ou Share no Xbox Series, Capture no Switch Pro, microfone no DualSense). Ligado, ele é a lata de spray do grafite: o controle fica **de lado**, **X/A sacode**, **R2 pinta** e o **analógico esquerdo mira** (o cursor do grafite); o Delsin não anda nem pula, então desligue depois da cena. Um aviso na tela mostra o estado.
-- **Touchpad:** **View/Select** clica (segurar = segurar o touchpad, para absorver poderes); **segure View/Select + analógico direito** para deslizar (porta "Open Door", scanner de mão); **View/Select + R1** aperta as duas pontas (levantar o carro de cima do Reggie).
-- **Mouse:** mover gira a câmera; esquerdo = R2, direito = L2, do meio = R3; **Esc** solta o mouse e um clique prende de novo. **Segure Ctrl esquerdo (ou o botão lateral X1)** para usar o mouse como touchpad: esquerdo toca/clica (segurar = absorver poder), esquerdo + arrastar desliza ("Open Door", scanner), direito = dois dedos (carro do Reggie). `ISS_MOUSE=0` desliga.
-- **Teclado:** **T/G** viram o controle de lado (enquanto seguram, as **setas** ou o **mouse** miram), **Y** ou **balançar o mouse rápido para os lados** (ou girar a rodinha) sacode, **F** ou o botão esquerdo é o R2 (pintar); **Tab/Backspace** clicam o touchpad, **Tab + setas** deslizam, **Tab + Backspace** apertam as duas pontas.
-- **Launcher:** "Zona morta dos analógicos" (padrão 10%), se algo se mexer sozinho. A tela **Guias de controle** tem imagens Xbox, Switch Pro e 8BitDo desse passo a passo, para salvar ou copiar.
-- O mouse é novo e foi pouco testado em jogo: se der problema, `ISS_MOUSE=0` o desliga.
-
-### Problemas
-- **Não abre ou fecha sozinho**: tela **Suporte** > **Relatar um problema** monta o relatório (GPU, driver, versão) com o log **sem caminhos pessoais**, e deixa copiar, salvar um `.zip` ou abrir uma issue. Os logs ficam em `out/logs/run-*.log` e começam com um bloco `Config:` com as suas opções. Se o log for grande, compacte em `.zip` antes de anexar (o GitHub recusa arquivo grande). Mande no [Discord](https://discord.gg/UMkdMYZh9g) ou numa [issue](https://github.com/HayatoG/iss_pc/issues).
-- **Placa AMD RX 580 / Polaris no Windows** fecha logo depois dos logos (`amdvlk64.dll+0xebbbb`): a causa ainda está em investigação; atualize o driver e teste `ISS_BP09=1`.
-- **GPU de 4 GB de VRAM**: a memória de textura pode estourar; baixe a resolução. A opção "Precisão da GPU: Rápido" escurece a imagem.
-- **NVIDIA Quadro / Maxwell**: pode estar abaixo do mínimo do port.
-- **Tela congelada (o jogo para, a janela continua aberta)**: depois de 10 s sem quadro novo, o `out/last_run.log` recebe um bloco `FREEZE:` com o que cada thread está esperando. Feche o jogo e mande esse log. `ISS_FREEZE_REPORT_SECONDS` muda o tempo (`0` desliga).
+Playable, in development: the game boots and reaches gameplay, but performance is still unstable and there are known graphics glitches.
 
 ---
 
-## English
 
 ### Required game files
 
@@ -132,17 +69,16 @@ For the graffiti, absorbing powers (smoke, neon...), opening doors and other sen
 
 ---
 
-This project is not affiliated with Sony Interactive Entertainment or Sucker Punch Productions. inFAMOUS is a trademark of Sony Interactive Entertainment. / Este projeto não tem vínculo com a Sony Interactive Entertainment ou a Sucker Punch Productions.
+This project is not affiliated with Sony Interactive Entertainment or Sucker Punch Productions. inFAMOUS is a trademark of Sony Interactive Entertainment.
 
-## Apoie o desenvolvimento / Support development
+## Support development
 
-☕ [Apoie com um café / Buy me a coffee](https://buymeacoffee.com/hayatog)
+☕ [Buy me a coffee](https://buymeacoffee.com/hayatog)
 
-Apoio opcional para continuar desenvolvendo os ports. Os ports continuam gratuitos.
 Optional support for continued port development. The ports remain free.
 
 ---
 
-## Licenças e créditos / Licences and credits
+## Licences and credits
 
-A arte dos botões (teclado, mouse e Xbox fosca) é original de sunnyGeezy sob GPL-2.0-or-later; as letras usam a fonte Barlow (SIL OFL 1.1, OFL-Barlow.txt). / The input-button artwork (keyboard, mouse and matte Xbox) is original work by sunnyGeezy under GPL-2.0-or-later; its letters use the Barlow font (SIL OFL 1.1, `OFL-Barlow.txt`). Some launcher artwork was generated with AI tools; none of it contains game data.
+The input-button artwork (keyboard, mouse and matte Xbox) is original work by sunnyGeezy under GPL-2.0-or-later; its letters use the Barlow font (SIL OFL 1.1, `OFL-Barlow.txt`). Some launcher artwork was generated with AI tools; none of it contains game data.
