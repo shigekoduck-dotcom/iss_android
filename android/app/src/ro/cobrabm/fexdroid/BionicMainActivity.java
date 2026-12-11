@@ -28,7 +28,7 @@ public final class BionicMainActivity extends Activity {
  @Override public void onCreate(Bundle saved){super.onCreate(saved);if(saved==null)BionicUpdater.check(this,true);
   getWindow().setStatusBarColor(0xff150b0e);getWindow().setNavigationBarColor(0xff150b0e);
   android.widget.FrameLayout root=new android.widget.FrameLayout(this);
-  ImageView art=new ImageView(this);art.setImageResource(getResources().getIdentifier("infamous","drawable",getPackageName()));art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setAlpha(.28f);root.addView(art,new android.widget.FrameLayout.LayoutParams(-1,-1));root.setBackgroundColor(0xff12090c);
+  ImageView art=new ImageView(this);art.setImageResource(getResources().getIdentifier("logo_mark","drawable",getPackageName()));art.setScaleType(ImageView.ScaleType.FIT_CENTER);art.setAlpha(.08f);root.addView(art,new android.widget.FrameLayout.LayoutParams(-1,-1));root.setBackgroundColor(0xff12090c);
   LinearLayout chrome=new LinearLayout(this);chrome.setOrientation(1);chrome.setPadding(dp(18),dp(12),dp(18),dp(12));root.addView(chrome,new android.widget.FrameLayout.LayoutParams(-1,-1));
   TextView title=label("inFAMOUS SECOND SON",26,0xfffff1e9);title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);chrome.addView(title);
   chrome.addView(label("SHIGEKO  ·  0.1  ·  ANDROID BIONIC",12,0xffff642d));

@@ -10,9 +10,9 @@ public final class BionicSession {
   RandomAccessFile file=new RandomAccessFile(new File(files,"iss-bionic-session.lock"),"rw");
   try {
    FileLock lock=file.getChannel().tryLock();
-   if(lock==null)throw new IOException("Feche o jogo e aguarde a operação atual terminar antes de acessar os saves.");
+   if(lock==null)throw new IOException("Close the game and wait for the current operation to finish before opening saves.");
    return new Guard(file,lock);
-  }catch(OverlappingFileLockException e){file.close();throw new IOException("Feche o jogo e aguarde a operação atual terminar antes de acessar os saves.");}
+  }catch(OverlappingFileLockException e){file.close();throw new IOException("Close the game and wait for the current operation to finish before opening saves.");}
   catch(IOException|RuntimeException e){file.close();throw e;}
  }
  public static final class Guard implements AutoCloseable {

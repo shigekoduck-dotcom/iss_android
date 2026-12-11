@@ -1,81 +1,84 @@
-# inFAMOUS Second Son — Daedalus Android Bionic v0.1
+<p align="center"><img src="android/app/res/drawable-nodpi/logo.png" width="140" alt="Shigeko logo"></p>
 
-Android ARM64 port of **inFAMOUS Second Son**, based on [HayatoG/iss_pc](https://github.com/HayatoG/iss_pc), with an Android **Bionic** runtime, FEX CPU translation and native Vulkan presentation through AHardwareBuffer.
+<h1 align="center">Shigeko</h1>
 
-Fork and Android adaptations: **[erickmendes22](https://github.com/erickmendes22) / [Daedalus Emulator](https://www.youtube.com/@daedalusemulator)**.
+<p align="center">An Android ARM64 port of <b>inFAMOUS Second Son</b>, for phones and handhelds with Snapdragon chips.<br>
+<a href="https://github.com/shigekoduck-dotcom/iss_android/releases/latest">Download the latest build</a></p>
 
-## Links
+> **No game files are included.** You need your own copy of inFAMOUS Second Son, legally dumped from your own PS4. This project has no affiliation with Sony Interactive Entertainment or Sucker Punch Productions. inFAMOUS is a trademark of Sony Interactive Entertainment.
 
-- [Downloads and source](https://github.com/erickmendes22/iss_android)
-- [Releases](https://github.com/erickmendes22/iss_android/releases)
-- [Build 71 artifacts](https://github.com/erickmendes22/iss_android/actions/runs/39456999142)
-- [Daedalus Emulator on YouTube](https://www.youtube.com/@daedalusemulator)
-- [Turnip driver releases](https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases)
+> **Version 0.1 is an early, experimental build.** Expect crashes, graphics glitches and uneven performance. Many recent changes have not been tested on a real phone yet.
 
-## Download and requirements
+## What it is
 
-Current validated package: **Build 71**, version **0.1**, Android version code **11**, package `com.daedalus.iss.bionic`.
+Shigeko runs the game's own code natively on your phone's ARM64 CPU. It is not an emulator: the first time you start the game, the app compiles the game's code for your phone once and keeps it in a cache. The PS4 system is reimplemented and the graphics are translated to Vulkan.
 
-Download the APK artifact from [Build 71 on GitHub Actions](https://github.com/erickmendes22/iss_android/actions/runs/39456999142). Extract the artifact ZIP and install `inFAMOUS-Second-Son-Daedalus-v0.1.apk`. Published release packages will be available under [Releases](https://github.com/erickmendes22/iss_android/releases).
+It is a fork of [erickmendes22/iss_android](https://github.com/erickmendes22/iss_android), the Android port by Daedalus Emulator, which is itself based on [HayatoG/iss_pc](https://github.com/HayatoG/iss_pc), the native PC port.
 
-- Android 11 or newer, ARM64 and a compatible Vulkan GPU/driver.
-- Snapdragon/Adreno is the primary target; other GPU families have not been validated.
-- Supply your own compatible inFAMOUS Second Son game files. No game, firmware, keys or Lossless.dll are included.
+## Requirements
 
-The Bionic APK updates the previous Bionic builds using the same package and signing certificate. Keep app data to retain settings and saves. The older glibc APK is a separate application.
+- Android 11 or newer, 64-bit (ARM64).
+- A Snapdragon chip with an Adreno GPU. Adreno 8xx (for example Snapdragon 8 Elite) is the main target. Adreno 6xx and 7xx may work. Other GPUs (Mali, Xclipse, PowerVR) are not supported.
+- Your own dump of **inFAMOUS Second Son, CUSA00004** (US), with its update. The app's compiled code targets this version.
+- Enough free storage for the game plus the compiled code cache.
 
-## Getting started
+## Installing
 
-1. Install the APK and grant the requested file access.
-2. Select the extracted game folder, or install a local game PKG directly into an empty folder. A prepared game folder contains `eboot.bin`, `art/` and `sce_sys/param.sfo`.
-3. If needed, install the matching update PKG into the selected game folder.
-4. Choose the settings below, then tap **PLAY**. Driver and resolution changes apply on the next game start.
+1. Download `shigeko-0.1-buildN.apk` from [Releases](https://github.com/shigekoduck-dotcom/iss_android/releases/latest) and install it. Your phone may ask you to allow installs from your browser or file manager.
+2. Open **Shigeko** and grant **All files access** when asked.
+3. Select your extracted game folder. It must contain `eboot.bin`, `art/` and `sce_sys/param.sfo`. You can also install a game PKG straight into an empty folder from the app.
+4. If needed, install the matching update PKG into the same folder.
+5. Tap **PLAY**. The first start compiles the game's code and can take several minutes. Later starts use the cache. Changing some patches (resolution, motion blur, depth of field, shadows) compiles once more for that combination.
 
-Language defaults to **Automatic**, following the phone language with English fallback. **Settings → Language** also offers English, Portuguese, Spanish, French, German, Italian, Russian, Japanese, Korean and simplified Chinese. The game follows the selection on its next start when both its text and audio packages are installed; otherwise it uses English. Untranslated technical messages use English.
+Shigeko installs next to the Daedalus app (`com.daedalus.iss.bionic`). It does not replace it, and the two do not share saves.
 
-## Settings layout
+## Updates
 
-| Location | Options |
+The app checks this repository's latest release when it starts, and from the **Updates** card. When there is a newer build, it downloads it from GitHub and asks Android to install it. Builds from build 23 on install over each other and keep your settings and saves.
+
+## Saves, backups and logs
+
+- **Save backups** are ZIP files in `Download/Shigeko/save-backups`. One is made automatically before each play session and before you import or restore saves. The newest 10 automatic backups are kept.
+- You can export and import saves from **Settings**.
+- **Logs**: in the in-game menu, **Send log** saves the log to `Download/Shigeko/logs` and opens the share sheet. Please attach a log when you report a problem.
+
+Backups in `Download/Shigeko` stay on your phone if you uninstall the app.
+
+## Settings worth knowing
+
+| Card | What |
 | --- | --- |
-| Home → Video | The only Fullscreen switch; disabled by default. Off uses automatic 16:9 and disables mode selection. On enables stretch or proportional filling with cropped edges. Android system bars remain hidden during gameplay in both cases. |
-| Home → FPS and VSync | 30 / 60 / 120 / 240 FPS targets and VSync. |
-| Home → Bloodframe | Frame-generation settings. |
-| Patches | Original 1080p, 720p or 900p resolution; motion blur, depth of field and depth blur signature-validated patches for CUSA00004/CUSA00223/CUSA00263; the supplied regional executable is also recognized across APP_VER values. Output resolution follows the selected resolution patch; there is no separate output-resolution selector. |
-| Settings → Vulkan driver | Automatic GPU detection, bundled or system drivers, and driver ZIP import. |
-| Settings | Language, HUD, controls, save import/export, log export and Lossless.dll import. |
+| Display and performance | Frame-rate targets (30, 40, 45, 60, 120, 240), VSync, video and FSR options, graphics quality, and the Performance options (RAM saver, Fast cores, Cooler running, shader prebuild, Optimized CPU code and more). Each option explains what it does. |
+| Patches | Resolution (original, 720p, 900p) and turning off motion blur, depth of field, depth blur or shadows. |
+| Vulkan driver | Bundled Turnip drivers, the system driver, or a driver ZIP you import. |
+| Language, HUD and controls | App and game language, the performance HUD, and touch or controller layouts. |
+| Saves, Updates, Logs | Save import/export and backups, update checks, log export. |
 
-## Features
+Bloodframe frame generation needs a `Lossless.dll` that you supply yourself. It is not included.
 
-- Optional image filling only in Home → Video (off by default); 16:9 uses an immersive display, and Android game classification is enabled.
-- Native PCM audio mixer feeding Android AudioTrack at fixed s16 stereo / 48 kHz.
-- inFAMOUS-themed launcher and in-game menu, opened from the left edge or Back/Guide.
-- 30/60/120/240 FPS targets, VSync toggle and display refresh-rate requests.
-- Bundled Turnip Gen8 V38 Patched for Adreno 8xx and Turnip v27.0.0-R1 for Adreno 6xx/7xx; custom driver ZIP import.
-- Bloodframe frame generation, configured separately from the game's source FPS. Import your own `Lossless.dll` to use it.
-- Configurable HUD and inFAMOUS-themed Mobile action controls (default), with drag-to-look camera and an optional Classic controller layout. Each layout saves its positions separately; optional draggable swipepad, physical controllers, incremental D-pad swipes and a two-finger TOUCH action. Automatic input routing reads the game menu lifecycle on matching executables; AUTO/MENU/GAME and L1+R1+Start provide an override.
-- Graffiti controls: L3+R3 toggles the virtual sensor, ✕ shakes the can, R2 sprays and the left stick aims.
-- Direct PKG installation, save import/export and log export.
+## Known issues
 
-FPS selections are targets; achieved performance depends on the scene and device. Shader caches refresh automatically when the shader source key changes, so the first run after an update may compile shaders again.
+- Most recent builds have only been checked on an AYN Odin 3 (Snapdragon 8 Elite). Other devices are untested.
+- The **Precise 2** readback mode glitches on Adreno 830 and roughly halves the frame rate. Keep **Relaxed 1** (the default).
+- Some smoke and power effects can be missing or look wrong.
+- The first start, and the first start after changing patches, takes a long time while the game's code is compiled.
+- Stutter can appear the first time new shaders are seen. **Shader prebuild** reduces it on later runs.
 
-## Build 71 rendering status
+Please report problems in [Issues](https://github.com/shigekoduck-dotcom/iss_android/issues) with your device, Android version, build number and a log.
 
-The recent eight PC performance ports and subgroup/ballot changes were reverted after a report of flickering lighting. Build 71 restores the earlier GPU baseline (`0f9a9a4`), retaining safe cache-saver startup ordering and shader-cache invalidation. The individual cause has not been isolated, and the visual result still needs confirmation on the device.
+## Building from source
 
-Java/native compilation, the runtime test suite, ARM64/Bionic checks, the APK signature and package hashes passed. These checks do not establish in-game visual correctness or a performance gain.
+APKs are built by GitHub Actions with [`.github/workflows/fork-android-apk.yml`](.github/workflows/fork-android-apk.yml) on the `update/iss-pc-1.5` branch. The workflow builds the GPU library, the native runtime and the game loader from this repository, and builds the AOT CPU code with the pinned Bloodborne-Android sources.
 
-## Documentation and source
+## Credits
 
-- [Release 0.1 notes](docs/RELEASE_NOTES_v0.1.md)
-- [Controls, PKG installation, saves and Bloodframe](docs/ANDROID_BIONIC_PLAYER.md)
-- [Release build and publication](docs/RELEASE_BUILD.md)
-- [PC performance-port analysis and rollback status](docs/BIONIC_PC_PERFORMANCE_PORT.md)
-- [Original PC documentation](README.upstream.md)
+- [HayatoG/iss_pc](https://github.com/HayatoG/iss_pc): the native PC port this all builds on, with its contributors. The original PC documentation is in [README.upstream.md](README.upstream.md).
+- [erickmendes22 / Daedalus Emulator](https://github.com/erickmendes22/iss_android): the Android port, Bionic runtime, launcher and controls this fork continues.
+- [ducvd89/Bloodborne-Android](https://github.com/ducvd89/Bloodborne-Android) and [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) (bb-recomp): Android infrastructure and the AOT compiler.
+- [Daedalus GoW3](https://github.com/erickmendes22/gow3_android_daedalus_fork): frame pacing, save backups and shared Android code.
+- [shadPS4](https://github.com/shadps4-emu/shadPS4), [FEX-Emu](https://github.com/FEX-Emu/FEX), [fexdroid](https://github.com/cobrabm12/fexdroid), [Mesa/Turnip](https://mesa3d.org), [StevenMXZ / Adreno Tools Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers), [Bloodframe](https://github.com/ducvd89/bloodframe), [orbis](https://github.com/videobitva/orbis), CPython and LLVM.
+- Xbox-style button artwork by sunnyGeezy (GPL-2.0-or-later). It is drawn into a private copy of your own game files on the phone.
 
-The release source is on `experimental-bionic`; the name is retained for branch continuity. The historical Linux/glibc integration remains separate. Native builds use `.github/workflows/bionic-experimental.yml` and `tools/android/bionic/`; the workflow prepares signed assets without publishing a release automatically.
+## License
 
-## Credits and licenses
-
-[HayatoG/iss_pc](https://github.com/HayatoG/iss_pc), [shadPS4](https://github.com/shadps4-emu/shadPS4), [FEX-Emu](https://github.com/FEX-Emu/FEX), [ducvd89/Bloodborne-Android](https://github.com/ducvd89/Bloodborne-Android), [Daedalus GoW3](https://github.com/erickmendes22/gow3_android_daedalus_fork), [fexdroid](https://github.com/cobrabm12/fexdroid), Bloodframe, Mesa/Turnip, [StevenMXZ / Adreno Tools Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases) and all upstream contributors.
-
-Source licenses and notices are preserved in the repository and packaged runtime. See [port/LICENSE](port/LICENSE) and [runtime notices](tools/android/bionic/NOTICE.txt). No affiliation with Sony Interactive Entertainment or Sucker Punch Productions.
+The port is licensed under the GNU General Public License, version 2 or later. See [port/LICENSE](port/LICENSE). The bundled AOT compiler (bb-recomp) is GPL-3.0-or-later with additional attribution terms. Third-party components keep their own licenses, listed in [android/NOTICE.md](android/NOTICE.md) and inside the APK under `issport/licenses`.

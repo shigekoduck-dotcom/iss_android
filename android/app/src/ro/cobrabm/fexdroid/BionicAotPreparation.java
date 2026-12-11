@@ -23,11 +23,11 @@ final class BionicAotPreparation {
  }
  static String stage(String value){
   switch(value){
-   case "scan": return "Analisando código";
-   case "discover": return "Localizando funções";
+   case "scan": return "Analyzing code";
+   case "discover": return "Finding functions";
    case "compile": return AppLanguage.text("Compiling AOT ARM64 (once per patch combination)","Compilando AOT ARM64 (uma vez por combinação de patches)");
    case "link": return "Vinculando a biblioteca AOT";
-   case "done": return "Finalizando a compilação";
+   case "done": return "Finishing compilation";
    default: return "Preparando AOT · "+value;
   }
  }
@@ -59,16 +59,16 @@ final class BionicAotPreparation {
      log.println(line);
      if(!line.trim().isEmpty() && !line.startsWith("BBR-"))detail=line;
      if(line.equals("ISS preparation: prepare"))label="Lendo o eboot";
-     if(line.equals("ISS preparation: link_modules"))label="Vinculando os módulos do jogo";
-     if(line.equals("ISS preparation: content_profile"))label="Preparando o conteúdo";
-     if(line.equals("ISS preparation: patches"))label="Aplicando os patches selecionados";
-     if(line.equals("ISS-AOT waiting"))label="Verificando a fila de compilação";
-     if(line.equals("ISS-AOT patch-image"))label="Preparando a imagem para compilar o AOT";
-     if(line.equals("ISS-AOT checking-cache"))label="Verificando o AOT em cache";
-     if(line.equals("ISS-AOT cached"))label="AOT em cache verificado";
+     if(line.equals("ISS preparation: link_modules"))label="Linking game modules";
+     if(line.equals("ISS preparation: content_profile"))label="Preparing content";
+     if(line.equals("ISS preparation: patches"))label="Applying selected patches";
+     if(line.equals("ISS-AOT waiting"))label="Checking the compile queue";
+     if(line.equals("ISS-AOT patch-image"))label="Preparing the image for AOT compilation";
+     if(line.equals("ISS-AOT checking-cache"))label="Checking cached AOT";
+     if(line.equals("ISS-AOT cached"))label="Cached AOT verified";
      if(line.startsWith("ISS-AOT compiling-new"))label=AppLanguage.text("New patch combination: compiling once, it is cached after this","Nova combinação de patches: compilando uma vez, fica em cache depois");
      if(line.equals("ISS-AOT verifying"))label="Validando a biblioteca ARM64";
-     if(line.equals("ISS-AOT loading"))label="Testando o carregamento do AOT";
+     if(line.equals("ISS-AOT loading"))label="Testing AOT loading";
      if(line.equals("ISS-AOT ready "+token)){ready=true;label="AOT pronto";percent=100;}
     }
     if(label!=null && !label.equals(previous)){
@@ -77,7 +77,7 @@ final class BionicAotPreparation {
     }
    }
    int code=process.waitFor();
-   if(code!=0||!ready)throw new IOException("código "+code+" · "+detail);
+   if(code!=0||!ready)throw new IOException("code "+code+" · "+detail);
   }finally{if(process.isAlive())process.destroyForcibly();}
  }
 }
