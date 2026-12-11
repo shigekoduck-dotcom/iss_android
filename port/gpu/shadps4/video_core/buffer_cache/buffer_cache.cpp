@@ -167,6 +167,11 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
 
 BufferCache::~BufferCache() {
     runtime.SetBufferWriteHook(nullptr, nullptr);
+    if (spare_chunk.valid()) {
+        if (const vk::DeviceMemory spare = spare_chunk.get()) {
+            instance.GetDevice().freeMemory(spare);
+        }
+    }
     for (const auto& [allocation, mapping] : residency_mappings) {
         if (mapping.data) instance.GetDevice().unmapMemory(allocation);
     }
@@ -1422,8 +1427,37 @@ std::optional<std::pair<vk::DeviceMemory, u64>> BufferCache::AllocateResidency(
         const auto memory = allocate(size);
         return memory ? std::optional{Allocation{memory, 0}} : std::nullopt;
     }
+    static const bool prealloc = [] {
+        const char* env = std::getenv("TLG_RESIDENCY_PREALLOC");
+        return !(env && env[0] == '0');
+    }();
     if (!residency_chunk || residency_chunk_used + size > RESIDENCY_CHUNK_SIZE) {
-        const auto chunk = allocate(RESIDENCY_CHUNK_SIZE);
+        const auto chunk_start = std::chrono::steady_clock::now();
+        vk::DeviceMemory chunk{};
+        bool prepared = false;
+        if (spare_chunk.valid()) {
+            chunk = spare_chunk.get();
+            if (chunk) {
+                prepared = true;
+                if (mapped_readbacks_enabled) {
+                    residency_mappings.emplace(chunk,
+                                               ResidencyMapping{.size = RESIDENCY_CHUNK_SIZE});
+                }
+                attempt.allocated.push_back(chunk);
+                ++residency_allocations;
+            }
+        }
+        if (!chunk) {
+            chunk = allocate(RESIDENCY_CHUNK_SIZE);
+        }
+        const double chunk_ms = std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() - chunk_start).count();
+        static u32 chunk_logs = 0;
+        if (chunk && chunk_ms >= 5.0 && (chunk_logs++ < 16 || chunk_logs % 32 == 0)) {
+            std::printf("Residency: new %llu MB chunk took %.1f ms (prepared ahead: %s)\n",
+                        static_cast<unsigned long long>(RESIDENCY_CHUNK_SIZE >> 20), chunk_ms,
+                        prepared ? "yes" : "no");
+        }
         if (!chunk) {
             // A whole chunk may not fit when memory is short, while the range itself still does.
             static u32 warned = 0;
@@ -1440,6 +1474,17 @@ std::optional<std::pair<vk::DeviceMemory, u64>> BufferCache::AllocateResidency(
     }
     const u64 offset = residency_chunk_used;
     residency_chunk_used += size;
+    if (prealloc && !spare_chunk.valid() && residency_chunk_used >= RESIDENCY_CHUNK_SIZE / 2) {
+        spare_chunk = std::async(std::launch::async,
+                                 [device = instance.GetDevice(), type = arena_memory_type_index] {
+            const vk::MemoryAllocateInfo info = {
+                .allocationSize = RESIDENCY_CHUNK_SIZE,
+                .memoryTypeIndex = type,
+            };
+            auto result = device.allocateMemory(info);
+            return result.result == vk::Result::eSuccess ? result.value : vk::DeviceMemory{};
+        });
+    }
     return Allocation{residency_chunk, offset};
 }
 

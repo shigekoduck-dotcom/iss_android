@@ -8,6 +8,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -430,6 +431,10 @@ private:
     /// shadPS4-Infamous-FixBuild fork). Driver allocations made for it, for the slow-bind log.
     vk::DeviceMemory residency_chunk{};
     u64 residency_chunk_used{};
+    /// tlg: the next chunk, allocated on a helper thread once the current one is half used
+    /// (TLG_RESIDENCY_PREALLOC, default on): Turnip clears new memory, which took ~75 ms a
+    /// chunk on the thread recording draws (Adreno 830, 2026-12-11).
+    std::future<vk::DeviceMemory> spare_chunk;
     u64 residency_allocations{};
 
     struct ResidencyMapping {
