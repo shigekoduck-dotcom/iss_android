@@ -65,6 +65,11 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
    boolean cool=getSharedPreferences("iss",0).getBoolean("cooler_running",false);
    if(cool&&pm!=null&&pm.isSustainedPerformanceModeSupported())getWindow().setSustainedPerformanceMode(true);
   }catch(Exception ignored){}
+  // Heat guard: FPS limit 30 while Android reports severe thermal status, back at light or none.
+  try{
+   android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+   if(pm!=null&&android.os.Build.VERSION.SDK_INT>=29){thermalListener=this::thermalChanged;pm.addThermalStatusListener(thermalListener);}
+  }catch(Exception ignored){}
   controller=new TouchControllerOverlay(this,pad,false);frame.addView(controller);
   status=new TextView(this);status.setText(AppLanguage.text("AOT ready. Waiting for the first frame…","AOT pronto. Aguardando o primeiro quadro…"));
   status.setGravity(Gravity.CENTER);status.setTextColor(0xffe0c891);status.setTextSize(18);
@@ -92,6 +97,18 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   if(frame!=null)frame.post(this::updateVideoSize);
  }
  @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)applyFullscreen();}
+ private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
+ private void thermalChanged(int status){
+  android.content.SharedPreferences p=getSharedPreferences("iss",0);
+  int cap=BionicPerformanceSettings.heatCap;
+  if(status>=android.os.PowerManager.THERMAL_STATUS_SEVERE&&BionicPerformanceSettings.heatGuard(p)&&BionicPerformanceSettings.chosen(p)>30)cap=30;
+  else if(status<=android.os.PowerManager.THERMAL_STATUS_LIGHT)cap=0;
+  if(cap==BionicPerformanceSettings.heatCap)return;
+  BionicPerformanceSettings.heatCap=cap;
+  record(cap>0?"Heat guard: severe heat, FPS limit 30 until the phone cools down":"Heat guard: cooled down, FPS limit "+BionicPerformanceSettings.chosen(p)+" again");
+  try{BionicPerformanceSettings.write(this);}catch(Exception e){record("Heat guard: "+e.getMessage());}
+  updateDisplayRate();
+ }
  void updateDisplayRate(){
   float hz=BionicDisplayRate.apply(this);
   IssPresent.frameRate(hz);
@@ -315,6 +332,8 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   }
   if(menu!=null)menu.destroy();
   IssPresent.stop();if(audio!=null)audio.stop();
+  try{if(thermalListener!=null&&android.os.Build.VERSION.SDK_INT>=29)((android.os.PowerManager)getSystemService(POWER_SERVICE)).removeThermalStatusListener(thermalListener);}catch(Exception ignored){}
+  if(BionicPerformanceSettings.heatCap!=0){BionicPerformanceSettings.heatCap=0;try{BionicPerformanceSettings.write(this);}catch(Exception ignored){}}
   worker.shutdown();super.onDestroy();
  }
 }
