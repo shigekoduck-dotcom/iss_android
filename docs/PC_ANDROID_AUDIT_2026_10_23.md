@@ -1,106 +1,106 @@
 > Build 76 follow-up: R1–R8, N1–N4 and N9 integrated with Android-specific preservation and fallbacks. N5–N8, R9/R10 and V1–V5 remain outside this build. The audit below describes the pre-integration Build 75 comparison. Device validation is pending.
 
-# PC → Android Bionic: auditoria de desempenho, gráficos e estabilidade
+# PC → Android Bionic: performance, graphics and stability audit
 
-Data: 23/10/2026. Auditoria de código; nenhuma medição nova no aparelho.
+Date: 23/10/2026. Code audit; no new measurements on the device.
 
-## Escopo e método
+## Scope and method
 
 - Android: `experimental-bionic`, HEAD `97d1fb8afd1137895d0d5fe943993cf55fcba166` (Build 75).
-- As alterações locais posteriores de legendas/inicialização foram preservadas. Não alteram a comparação do GPU/HLE.
-- PC: checkout da branch padrão `developer`, fixado em `7a48167dcba8b25ef66fb3f99d712415f225790f`.
-- Releases consultadas: estável `v1.0` (`cde38af`) e notas beta de 23/10.
-- Comparação direta de `port/gpu`, `port/src`, configurações, histórico e `port/gpu_v2`.
-  O diff bruto de `port/gpu` contém 134 arquivos alterados/adicionados/removidos;
-  isso NÃO equivale a 134 correções que devam ser portadas.
-- Lidos também `BIONIC_PC_PERFORMANCE_PORT.md`, notas da reversão e
-  `docs/TEST_PR227_MAIN.md` no PC. Uma alteração revertida não é novidade.
-- Ausência foi verificada no consumidor e no caminho de build, não apenas nas variáveis do launcher.
-- Nada desta auditoria foi incorporado ao renderer. Compatibilidade de fonte não comprova ganho nem segurança visual em Turnip.
+- The later local subtitle/start-up changes were kept. They do not affect the GPU/HLE comparison.
+- PC: checkout of the default `developer` branch, pinned at `7a48167dcba8b25ef66fb3f99d712415f225790f`.
+- Releases consulted: stable `v1.0` (`cde38af`) and the 23/10 beta notes.
+- Direct comparison of `port/gpu`, `port/src`, settings, history and `port/gpu_v2`.
+  The raw diff of `port/gpu` contains 134 changed/added/removed files;
+  that does NOT mean 134 fixes that should be ported.
+- Also read: `BIONIC_PC_PERFORMANCE_PORT.md`, the rollback notes and
+  `docs/TEST_PR227_MAIN.md` on PC. A reverted change is not new.
+- Absence was checked at the consumer and in the build path, not just in the launcher variables.
+- Nothing from this audit was merged into the renderer. Source compatibility does not prove a gain or visual safety on Turnip.
 
-## Candidatos ausentes, independentes de portar o Renderer v2 inteiro
+## Missing candidates, independent of porting the whole Renderer v2
 
-| ID | Mudança e origem | Evidência / caminho | Viabilidade e validação necessária |
+| ID | Change and origin | Evidence / path | Feasibility and validation needed |
 |---|---|---|---|
-| N1 | Stride dinâmico de buffers compute, PR #402 | PC: `shader_recompiler/recompiler_toggles.h`, `info.h`, `specialization.h`, `ir/passes/resource_patching_pass.cpp`, captura de descritores. Android não tem `DynamicBufferStride`/`UsesDynamicStride`. | Forte candidato gráfico: PC relata fumaça sem flicker e menos variantes. Portar o conjunto, inclusive operações pós-fetch e salt do cache; testar fumaça, fogo e partículas em movimento. Não é só ativar uma variável. |
-| N2 | Oclusão Vulkan real, `900ba47` / PR #402 | PC acrescenta `vk_occlusion.{h,cpp}`, integração rasterizer/runtime/Liverpool e recursos de queries na Instance. Android responde contadores sintéticos, modo 3, sem essas classes. | Correção de visibilidade de brilho/faróis, não desligamento da iluminação. Depende de host query reset e capacidades do driver. Preservar modo 3 de fallback e não introduzir espera de query por draw. Validar luz atrás de paredes e à vista. |
-| N3 | Write-backs do GC em lote, `af14cf5` | `texture_cache.cpp/.h`, `TLG_GC_BATCH_DOWNLOAD`; seleciona imagens, grava cópias e faz uma espera para o lote antes de write-back/liberação. Ausente no Android. | Adaptável, opcional no PC. Manter imagens e proteção de páginas até o write-back, limitar staging (PC usa até 256 MiB no lote) e evitar liberar duas vezes. Comparar stutter e pico de RAM. Pouco efeito quando não há expulsões com download. |
-| N4 | Blocos VMA de 64 MiB, PR #547 | V2 `gpu/overrides/vk_instance.cpp`: `preferredLargeHeapBlockSize`, `ISS_VMA_BLOCK_MB`. Android usa tamanho padrão do VMA. | A política pode ser adaptada à Instance atual sem native passes. O valor é tamanho preferido de bloco, não limite de alocação nem orçamento total. Benefício de até ~300 MB pertence ao teste PC; medir fragmentação, número de alocações e falhas no Android. |
-| N5 | Construção diferida de pipelines gráficos sem pular draw, `e3f7e99` | `vk_graphics_pipeline.{h,cpp}`: `TLG_GFX_DEFERRED_BIND`, armazenamento durável de create-info, trabalho no compilador e espera em Handle/bind. Ausente no Android. | Experimental, desligado no PC. Pode sobrepor compilações, mas ainda espera quando a pipeline é necessária. Exige vida útil correta de pointers, layouts, callbacks e teardown; preservar templates Android e limite de workers para não competir excessivamente com FEX. |
-| N6 | Reabastecer caches dos workers após novos pipelines, `e3f7e99` | `vk_pipeline_cache.cpp`, `TLG_RESEED_WORKER_CACHES`, marcador de pipelines novos e fila ociosa. Android faz seed inicial apenas. | Opcional/desligado no PC. Pode reduzir recompilação redundante; merge também custa tempo e memória. Executar com workers ociosos e comparar número de compilações e duração do merge. |
-| N7 | Mesclar barreiras adjacentes de imagens | `texture_cache/barrier_merge.h`, `image.cpp`, `test_barrier_merge.cpp`; `TLG_BARRIER_MERGE=1`. Ausente no Android. | Experimental: só unir mesma imagem, estados, acessos, layouts, famílias e subrecursos adjacentes. Preservar regras Android de barreiras e tracking. PC não comprovou que isso resolve o crash Polaris; não anunciar como correção de crash. |
-| N8 | Join local de readback | `buffer_cache.cpp/.h`, `TLG_READBACK_LOCAL_JOIN`: aguardar cópia já registrada sem nova ida ao GPU command thread. Ausente no Android. | Caminho Precise/deferred; o padrão Bionic é Relaxed, portanto não é melhoria automaticamente ativa no nosso uso. Integrar apenas preservando geração de writes, invalidação e propriedade do scheduler. |
-| N9 | Teto do orçamento forçado pelo orçamento atual da GPU integrada, `fa7beb9` | `TextureCache::GarbageCollectImages`: min(orçamento forçado, orçamento atual). Android usa o forçado quando fornecido; boot Bionic normal deliberadamente não força 3500 MB. | Pequena proteção útil para overrides; no padrão atual a condição problemática não é ativada. Não vender como novo gerenciador automático de RAM. |
-| N10 | Máscara de diagnóstico com todos os bits, PR #272 | `runtime_memory.c::toggle_watcher`: separar estado não lido do sentinel ULLONG_MAX. Android ainda usa sentinel. | Correção pequena de ferramenta de diagnóstico. Não aumenta FPS nem corrige renderização normal. |
-| N11 | Limitar vibração repetida, PR #508 | `runtime_pad.c`, `rumble_gate.h`: rate limit antes de SDL_RumbleGamepad. Ausente no Android. | Resolve sobrecarga do caminho SDL/InputPlumber no PC. Só tem efeito se o controle efetivamente usar esse backend de rumble; não presume corrigir o caminho de eventos Java do Android. |
+| N1 | Dynamic compute buffer stride, PR #402 | PC: `shader_recompiler/recompiler_toggles.h`, `info.h`, `specialization.h`, `ir/passes/resource_patching_pass.cpp`, descriptor capture. Android has no `DynamicBufferStride`/`UsesDynamicStride`. | Strong graphics candidate: PC reports smoke without flicker and fewer variants. Port the whole set, including post-fetch operations and the cache salt; test smoke, fire and moving particles. It is not just turning on a variable. |
+| N2 | Real Vulkan occlusion, `900ba47` / PR #402 | PC adds `vk_occlusion.{h,cpp}`, rasterizer/runtime/Liverpool integration and query resources in the Instance. Android answers synthetic counters, mode 3, without those classes. | A visibility fix for glare/headlights, not turning lighting off. Depends on host query reset and driver capabilities. Keep mode 3 as fallback and do not introduce a query wait per draw. Validate lights behind walls and in view. |
+| N3 | Batched GC write-backs, `af14cf5` | `texture_cache.cpp/.h`, `TLG_GC_BATCH_DOWNLOAD`; selects images, records copies and does one wait for the batch before write-back/free. Missing on Android. | Adaptable, optional on PC. Keep images and page protection until write-back, bound staging (PC uses up to 256 MiB per batch) and avoid double frees. Compare stutter and peak RAM. Little effect when there are no evictions with downloads. |
+| N4 | 64 MiB VMA blocks, PR #547 | V2 `gpu/overrides/vk_instance.cpp`: `preferredLargeHeapBlockSize`, `ISS_VMA_BLOCK_MB`. Android uses VMA's default size. | The policy can be adapted to the current Instance without native passes. The value is a preferred block size, not an allocation limit or total budget. The benefit of up to ~300 MB belongs to the PC test; measure fragmentation, allocation count and failures on Android. |
+| N5 | Deferred graphics pipeline construction without skipping draws, `e3f7e99` | `vk_graphics_pipeline.{h,cpp}`: `TLG_GFX_DEFERRED_BIND`, durable create-info storage, work on the compiler and a wait on Handle/bind. Missing on Android. | Experimental, off on PC. It can overlap compilations, but still waits when the pipeline is needed. Requires correct lifetimes of pointers, layouts, callbacks and teardown; keep the Android templates and worker limit so it does not compete too much with FEX. |
+| N6 | Reseed worker caches after new pipelines, `e3f7e99` | `vk_pipeline_cache.cpp`, `TLG_RESEED_WORKER_CACHES`, new-pipeline marker and idle queue. Android only does the initial seed. | Optional/off on PC. It can reduce redundant recompilation; merging also costs time and memory. Run with idle workers and compare compile counts and merge duration. |
+| N7 | Merge adjacent image barriers | `texture_cache/barrier_merge.h`, `image.cpp`, `test_barrier_merge.cpp`; `TLG_BARRIER_MERGE=1`. Missing on Android. | Experimental: only merge the same image, states, accesses, layouts, families and adjacent subresources. Keep the Android barrier and tracking rules. PC did not prove that this solves the Polaris crash; do not advertise it as a crash fix. |
+| N8 | Local readback join | `buffer_cache.cpp/.h`, `TLG_READBACK_LOCAL_JOIN`: wait for an already registered copy without another trip to the GPU command thread. Missing on Android. | Precise/deferred path; the Bionic default is Relaxed, so it is not automatically an active improvement in our use. Integrate only while preserving write generation, invalidation and scheduler ownership. |
+| N9 | Cap the forced budget at the integrated GPU's current budget, `fa7beb9` | `TextureCache::GarbageCollectImages`: min(forced budget, current budget). Android uses the forced one when given; normal Bionic boot deliberately does not force 3500 MB. | A small useful protection for overrides; with the current default the problem condition is not triggered. Do not sell it as a new automatic RAM manager. |
+| N10 | Diagnostic mask with all bits, PR #272 | `runtime_memory.c::toggle_watcher`: separate the unread state from the ULLONG_MAX sentinel. Android still uses the sentinel. | Small diagnostic-tool fix. It does not raise FPS or fix normal rendering. |
+| N11 | Rate-limit repeated rumble, PR #508 | `runtime_pad.c`, `rumble_gate.h`: rate limit before SDL_RumbleGamepad. Missing on Android. | Solves an SDL/InputPlumber path overload on PC. It only has an effect if the controller actually uses that rumble backend; it is not assumed to fix Android's Java event path. |
 
-## Ausentes porque foram revertidos após a regressão de iluminação
+## Missing because they were reverted after the lighting regression
 
-As mudanças abaixo já haviam sido aprovadas/portadas no histórico do Android.
-São candidatas à reintrodução seletiva, não recursos novos. O culpado da regressão
-do conjunto não foi isolado por teste de aparelho. Não aplicar tudo junto novamente.
+The changes below had already been approved/ported in the Android history.
+They are candidates for selective reintroduction, not new features. The culprit of the
+set's regression was not isolated by a device test. Do not apply them all together again.
 
-| ID | Origem | Falta no Build 75 / cuidado |
+| ID | Origin | Missing in Build 75 / caution |
 |---|---|---|
-| R1 | `9743950` | Memo de samplers com geração para invalidar handles após GC. Requer invalidação e LRU sob lock, não simples reaproveitamento de ponteiros. |
-| R2 | `9743950` | Storage persistente para descriptor writes. Preservar contagem ativa e os três caminhos Android: template, push e update normal; zerar ponteiros inativos. |
-| R3 | `7326e04` | Resumo de páginas GPU-modificadas para pular regiões vazias. Atualizar contadores em todos os modos de readback e não criar falso negativo. |
-| R4 | `af14cf5` | Retorno imediato em ProcessDownloadImages sem trabalho, evitando waits/locks em fences vazias. Marcar cada enqueue/clear/erase; cópias pendentes continuam sendo retiradas. |
-| R5 | `e3f7e99` | Carregar programas salvos em todo miss normal, mesmo sem warmup/lazy_programs. Separar índices/variantes e invalidar cache ao alterar shaders. |
-| R6 | `e3f7e99` | Mover blobs/paths para o writer assíncrono em vez de copiá-los; conservar escrita atômica e vida útil. |
-| R7 | `8dec022` | Não serializar/mesclar cache do driver sem pipelines novos e limitar arquivo a 1024 MiB. Não limita RAM/VRAM durante a execução. A correção de inicializar o saver após a lista dos workers já foi mantida no Android; não é novidade. |
-| R8 | `028f31c` | Pular clear da apresentação só quando o blit cobre todo o destino. Não copiar swapchain desktop: adaptar AHB e Bloodframe, mantendo limpeza das barras 16:9 e filtros corretos. |
-| R9 | `b37381d` | Perfil de tradução com tamanho real do subgroup compute e requiredSubgroupSize apenas em stages permitidos pelo driver. É correção de consistência Vulkan, porém fazia parte do lote revertido; precisa de validação isolada com novo cache. Não forçar wave64 universalmente. |
-| R10 | `e51a229` | Alinhar explicitamente a carga de ballot a 8 bytes. Não tratar como ganho/fix visual independente: no backend inspecionado EmitLoadSharedU64 já faz offset >> 3, e (offset & ~7) >> 3 dá o mesmo índice. O documento PC TEST_PR227_MAIN confirma essa limitação. |
+| R1 | `9743950` | Sampler memo with a generation to invalidate handles after GC. Needs invalidation and LRU under a lock, not simple pointer reuse. |
+| R2 | `9743950` | Persistent storage for descriptor writes. Keep the active count and the three Android paths: template, push and normal update; clear inactive pointers. |
+| R3 | `7326e04` | Summary of GPU-modified pages to skip empty regions. Update counters in every readback mode and do not create false negatives. |
+| R4 | `af14cf5` | Early return in ProcessDownloadImages with no work, avoiding waits/locks on empty fences. Mark every enqueue/clear/erase; pending copies are still retired. |
+| R5 | `e3f7e99` | Load saved programs on every normal miss, even without warmup/lazy_programs. Separate indices/variants and invalidate the cache when shaders change. |
+| R6 | `e3f7e99` | Move blobs/paths into the async writer instead of copying them; keep atomic writes and lifetime. |
+| R7 | `8dec022` | Do not serialise/merge the driver cache without new pipelines, and cap the file at 1024 MiB. It does not limit RAM/VRAM during the run. The fix of starting the saver after the worker list was already kept on Android; it is not new. |
+| R8 | `028f31c` | Skip the presentation clear only when the blit covers the whole destination. Do not copy the desktop swapchain: adapt AHB and Bloodframe, keeping the 16:9 bar clearing and correct filters. |
+| R9 | `b37381d` | Translation profile with the real compute subgroup size and requiredSubgroupSize only on stages the driver allows. It is a Vulkan consistency fix, but it was part of the reverted batch; it needs isolated validation with a new cache. Do not force wave64 universally. |
+| R10 | `e51a229` | Explicitly align the ballot load to 8 bytes. Do not treat it as an independent gain/visual fix: in the inspected backend EmitLoadSharedU64 already does offset >> 3, and (offset & ~7) >> 3 gives the same index. The PC TEST_PR227_MAIN document confirms this limitation. |
 
-## Renderer v2: ausências reais, com dependências maiores
+## Renderer v2: real absences, with bigger dependencies
 
-| ID | Mudança | Decisão |
+| ID | Change | Decision |
 |---|---|---|
-| V1 | PR #497, `ClampHugeRead`: bindings somente leitura >1024 MiB passam a janela de 64 MiB; aplicado também aos caminhos native material/pass/recorder | Pode-se estudar adaptação ao rasterizer atual, mas não aplicar corte cego. O próprio código informa que leituras fora da janela devolvem zero por robust buffer access. Identificar shaders/tabelas/faixas efetivamente usadas no nosso eboot; não cortar writers ou o heap menor usado pelos draws. O ganho de ~2,4 GB é do PC. |
-| V2 | PR #501, orçamento automático de texturas do v2 | Não confundir com o budget dinâmico que já temos. V2 calcula orçamento das texturas considerando arena, staging e demais usos; seus números de headroom de placa dedicada não são preset para RAM compartilhada de celular. Adaptável como política, mediante accounting integrado. |
-| V3 | Native passes / materiais e gravação por segmentos | Não são uma flag implementada no APK: `port/gpu_v2` nem participa do build Bionic. Exige novo backend, caminhos de apresentação Android, sincronização, tradutor/driver, e hooks compatíveis com guest x86-64 sob FEX e host ARM64. Endereços US 1.07 não podem ser reaproveitados em outra região. |
-| V4 | PR #490 e #548: proteção contra imagens mortas nos templates e reaprendizado | Dependem de V3. Sem native templates, não há o bug específico de template ficar para sempre em fallback ou usar image view morta. Trazer junto se V3 for implementado, não antes como patch isolado. |
-| V5 | AOT de compute e jobs gráficos do v2 | Potencial para menos compilações durante gameplay; exige formato e coletor do v2, precompile/caches próprios, compatibilidade por build/driver e orçamento de workers/RAM. Não distribuir cache binário de outra GPU e não prometer eliminar todo shader stutter. |
+| V1 | PR #497, `ClampHugeRead`: read-only bindings >1024 MiB get a 64 MiB window; also applied to the native material/pass/recorder paths | Adapting it to the current rasterizer can be studied, but do not apply a blind cut. The code itself says reads outside the window return zero through robust buffer access. Identify the shaders/tables/ranges actually used in our eboot; do not cut writers or the smaller heap used by draws. The ~2.4 GB gain is from PC. |
+| V2 | PR #501, v2's automatic texture budget | Do not confuse it with the dynamic budget we already have. V2 computes the texture budget taking arena, staging and other uses into account; its dedicated-card headroom numbers are not a preset for a phone's shared RAM. Adaptable as a policy, with integrated accounting. |
+| V3 | Native passes / materials and segmented recording | Not a flag implemented in the APK: `port/gpu_v2` is not even part of the Bionic build. Requires a new backend, Android presentation paths, synchronisation, translator/driver, and hooks compatible with the x86-64 guest under FEX and the ARM64 host. US 1.07 addresses cannot be reused for another region. |
+| V4 | PR #490 and #548: protection against dead images in templates and relearning | Depend on V3. Without native templates, there is no specific bug of a template stuck in fallback forever or using a dead image view. Bring them along if V3 is implemented, not earlier as an isolated patch. |
+| V5 | v2's compute AOT and graphics jobs | Potential for fewer compilations during gameplay; requires v2's format and collector, its own precompile/caches, per-build/driver compatibility and a worker/RAM budget. Do not ship a binary cache from another GPU and do not promise to remove all shader stutter. |
 
-## O que já existe e não deve entrar como novidade
+## What already exists and must not be counted as new
 
-- VK_EXT_memory_budget e consulta de budget/uso; Bionic não fixa 3500 MB no boot normal.
-- GC que move imagens não descartáveis para o fim da LRU e limita a busca a 256 imagens.
-- Write-back de GC antes da liberação da imagem/proteção das páginas.
-- Cache persistente do driver, compilação compute em workers e caches de shaders/SPIR-V.
-- Readbacks deferred/precise e várias proteções específicas Bionic; padrão de jogo Relaxed.
-- LTO, apresentação AHB, ajustes de CPU/worker, descriptor templates e Bloodframe Android.
-- Correções Android em ExpandImage (proteger destino e refrescar fonte) e hash de imagem MaybeCpuDirty.
-  O código PC correspondente ainda possui versões mais antigas em alguns desses trechos.
+- VK_EXT_memory_budget and budget/usage queries; Bionic does not pin 3500 MB on normal boot.
+- GC that moves non-discardable images to the end of the LRU and limits the search to 256 images.
+- GC write-back before freeing the image/page protection.
+- Persistent driver cache, compute compilation on workers and shader/SPIR-V caches.
+- Deferred/precise readbacks and several Bionic-specific protections; Relaxed game default.
+- LTO, AHB presentation, CPU/worker tuning, descriptor templates and Android Bloodframe.
+- Android fixes in ExpandImage (protect the destination and refresh the source) and the MaybeCpuDirty image hash.
+  The corresponding PC code still has older versions of some of these parts.
 
-Não substituir arquivos completos só porque o PC é mais novo: isso removeria essas proteções,
-os caminhos ARM64 e as correções de apresentação/coerência que não estão no desktop.
+Do not replace whole files just because PC is newer: that would remove these protections,
+the ARM64 paths and the presentation/coherence fixes that are not on desktop.
 
-## Exclusões
+## Exclusions
 
-- Perfis NVIDIA/AMD dedicadas, InputPlumber, Win32/GDI, empacotamento ICU/Qt e afinidade em core 14: não são presets Android.
-- `TLG_ASYNC_SHADERS=1` com draws pulados: já existe; reduz espera sacrificando desenhos temporariamente, não é nova correção segura de shader stutter.
-- `TLG_LAGGED_READS`/stale reads: podem entregar estado GPU antigo. Além do risco visual/lógico, não é o caminho padrão Relaxed.
-- Memória unificada por importação host: exige extensão, alinhamento e coherência do driver. RAM compartilhada não implica suporte Vulkan; o PC relata até piora de waits/FPS. Não recomendar por padrão.
-- SPIR-V reconvergence/float/contraction e readback fixes Android não devem ser substituídos por defaults PC em bloco.
-- PR #541 / #226 / #273 e trace de stalls: diagnóstico, não correção demonstrada de tela branca ou desempenho.
-- PR #617: câmera/mouse, ultrawide/HUD e karma são trabalho funcional separado, não melhoria provada de desempenho do Android.
+- Dedicated NVIDIA/AMD profiles, InputPlumber, Win32/GDI, ICU/Qt packaging and core-14 affinity: not Android presets.
+- `TLG_ASYNC_SHADERS=1` with skipped draws: already exists; it reduces waiting by temporarily sacrificing draws, it is not a new safe fix for shader stutter.
+- `TLG_LAGGED_READS`/stale reads: can deliver old GPU state. Besides the visual/logic risk, it is not the default Relaxed path.
+- Unified memory through host import: requires driver extension, alignment and coherence. Shared RAM does not imply Vulkan support; PC even reports worse waits/FPS. Do not recommend it by default.
+- SPIR-V reconvergence/float/contraction and the Android readback fixes must not be replaced wholesale by PC defaults.
+- PR #541 / #226 / #273 and the stall trace: diagnostics, not a proven fix for the white screen or performance.
+- PR #617: camera/mouse, ultrawide/HUD and karma are separate functional work, not a proven Android performance improvement.
 
-## Ordem sugerida e validação
+## Suggested order and validation
 
-1. Reintroduzir individualmente R4, R5, R6, R7, R3; depois R1/R2 e R8.
-2. N4 e N9 como políticas de memória com fallback; N3 com limite de staging adaptado.
-3. N1 e N2 em testes gráficos separados; R9 isolado. Renovar chave de shader e medir após recompilação.
-4. N5/N6/N7/N8 opcionais e avaliados por logs, sem novos defaults silenciosos.
-5. V1 somente após validação dos acessos; V3/V4/V5 são projeto separado.
+1. Reintroduce R4, R5, R6, R7, R3 individually; then R1/R2 and R8.
+2. N4 and N9 as memory policies with fallback; N3 with an adapted staging limit.
+3. N1 and N2 in separate graphics tests; R9 isolated. Renew the shader key and measure after recompiling.
+4. N5/N6/N7/N8 optional and judged by logs, with no new silent defaults.
+5. V1 only after validating the accesses; V3/V4/V5 are a separate project.
 
-Usar mesmo save/cena: câmera parada e movimento; grafite; fumaça/fogo; noite/faróis;
-interiores; mudança de área; abrir/fechar menu; 16:9 e fullscreen; Bloodframe ligado/desligado.
-Comparar picos de frame time, compilações, GC/write-backs, memória residente/staging,
-timeouts e imagens. FPS médio sozinho não valida stutter nem correção visual.
+Use the same save/scene: still camera and movement; graffiti; smoke/fire; night/headlights;
+interiors; area changes; opening/closing the menu; 16:9 and fullscreen; Bloodframe on/off.
+Compare frame-time peaks, compilations, GC/write-backs, resident/staging memory,
+timeouts and images. Average FPS alone does not validate stutter or a visual fix.
 
-## Fontes
+## Sources
 
 - https://github.com/HayatoG/iss_pc/tree/7a48167dcba8b25ef66fb3f99d712415f225790f
 - https://github.com/HayatoG/iss_pc/releases/tag/v1.0
@@ -110,4 +110,4 @@ timeouts e imagens. FPS médio sozinho não valida stutter nem correção visual
 - https://github.com/HayatoG/iss_pc/pull/547
 - https://github.com/HayatoG/iss_pc/pull/548
 - https://github.com/HayatoG/iss_pc/blob/7a48167dcba8b25ef66fb3f99d712415f225790f/docs/TEST_PR227_MAIN.md
-- Histórico local Android: docs/BIONIC_PC_PERFORMANCE_PORT.md e docs/RELEASE_NOTES_v0.1.md.
+- Local Android history: docs/BIONIC_PC_PERFORMANCE_PORT.md and docs/RELEASE_NOTES_v0.1.md.

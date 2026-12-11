@@ -1,36 +1,4 @@
-# Atualização do launcher / Launcher updates
-
-## Português
-
-O launcher Qt consulta a última release publicada do iss_pc. A opção de consultar
-ao abrir é configurável e começa desligada; instalar exige confirmação do jogador.
-Uma release nova só fica disponível quando o mantenedor a publica manualmente.
-
-No Windows empacotado, o pacote verificado por SHA-256 substitui apenas arquivos
-do manifesto `package-files.json`, na pasta atual. Saves, configurações, caches,
-mods e arquivos do jogo são preservados. O auxiliar espera o launcher fechar;
-o diário permite recuperar uma troca interrompida. O backup da versão anterior
-permite restaurá-la até a confirmação da atualização seguinte.
-
-Se a pasta temporária de uma atualização concluída for apagada, o launcher
-confere os hashes registrados na instalação antes de descartar o estado antigo.
-A restauração deixa de estar disponível. Uma atualização interrompida cuja pasta
-temporária foi apagada é reconciliada automaticamente quando todos os arquivos
-gerenciados estão na versão anterior ou todos na nova. Se houver mistura de versões,
-ou algum arquivo não bater com nenhuma das duas, o arquivo de estado é mantido e a
-recuperação exige reinstalar o pacote da release nesta mesma pasta, sem apagar
-`user/` nem os saves. Registros antigos sem evidência de conclusão também exigem
-intervenção.
-A limpeza automática só remove backups concluídos da mesma instalação.
-
-Linux mantém a instalação em pasta vizinha. Checkouts Git não recebem instalação
-no lugar pelo updater do Windows.
-
-Validação em 19/10/2026: 46 testes de updater, disco/recuperação e Qt passaram (42 antes da
-reconciliação de interrupção, mais 4 dela).
-Validado em 19/10/2026 no Windows com testes reais: travas de arquivo, um segundo processo segurando o lock da instalação, espera de processo e o nome tlg-probe.exe; manifesto gerado pelo mesmo comando do empacotamento sobre um subconjunto real do pacote (A→B e restauração exata); e um auxiliar congelado com PyInstaller percorrendo entrega, aplicação, confirmação e restauração com processos reais. Ainda falta: o pacote completo gerado pelo package.sh, o launcher Qt congelado e o jogo. Não houve teste de jogo nesta etapa.
-
-## English
+# Launcher updates
 
 The Qt launcher checks the latest published iss_pc release. Checking on startup
 is optional and disabled by default; installation requires player confirmation.

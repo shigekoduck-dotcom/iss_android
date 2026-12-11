@@ -287,8 +287,6 @@ jobs:
           {
             echo "**BETA: test build of $from (commit ${short}).** It may have bugs. The launcher does not offer betas as updates; the stable release stays the recommended one."
             echo
-            echo "**BETA: build de teste de $from (commit ${short}).** Pode ter bugs. O launcher não oferece betas como atualização; a release estável continua sendo a recomendada."
-            echo
             # Every PR since the last non-beta release (release_notes.sh skips beta-* tags).
             bash .github/scripts/release_notes.sh "$sha"
             # The full beta notes (sections, performance table, limitations) when this commit carries them.

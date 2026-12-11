@@ -1,130 +1,130 @@
-# Comparação aprofundada após o log 24
+# In-depth comparison after log 24
 
-Referências fixadas em 18/10/2026:
+References pinned on 18/10/2026:
 
 - inFAMOUS Bionic: `41113e92484d4ba6547e331e9497a4c60cdba580` (log 24).
 - [Bloodborne Android 0.11.1](https://github.com/ducvd89/Bloodborne-Android/tree/9271e86a14e4e8c1d63ce1e11eee854ede55cee6),
-  commit `9271e86`; o fork zfitness consultado aponta para o mesmo commit.
+  commit `9271e86`; the zfitness fork consulted points to the same commit.
 - [GoW3 experimental-bionic](https://github.com/erickmendes22/gow3_android_daedalus_fork/tree/f8a7748872631015d9d3389ee12ebaf03726f35a),
   commit `f8a7748`.
 - [shadps4-arm64](https://github.com/zenithblue-oss/shadps4-arm64/tree/be6bc2e9c60799e071dd2fafa6216e8d80ec619c),
-  commit `be6bc2e`: referência de código, **não prova de identidade com o core025
-  empacotado** no Bachata. O comparativo de execução usa o diagnóstico
-  `BS4-20261018-81874ACC`, do APK 0.2.6 com executável `shadps4-arm64-025`.
+  commit `be6bc2e`: a code reference, **not proof of identity with the core025
+  packaged** in Bachata. The run comparison uses the diagnostic
+  `BS4-20261018-81874ACC`, from APK 0.2.6 with the `shadps4-arm64-025` executable.
 
-## O que os logs permitem concluir
+## What the logs let us conclude
 
-O readback diferido de `ed1c09c` levou o inFAMOUS de ~28 para ~37 FPS nesses
-testes. Compartilhar a conclusão das cópias em `41113e9` diminuiu as chamadas
-de espera no driver de ~258/s para ~82/s, mas não trouxe ganho claro de FPS.
-Isso é consistente com o baixo custo das consultas ao driver: somam poucos
-milissegundos por janela de cinco segundos, não todo o tempo de espera da GPU.
+The deferred readback from `ed1c09c` took inFAMOUS from ~28 to ~37 FPS in these
+tests. Sharing copy completion in `41113e9` reduced driver wait calls
+from ~258/s to ~82/s, but brought no clear FPS gain.
+That is consistent with the low cost of the driver queries: they add up to a few
+milliseconds per five-second window, not all of the GPU wait time.
 
-A média completa de gameplay foi 36,67 FPS no log 23 e 36,61 no 24. Nos
-primeiros ~40 segundos foi 36,67 contra 35,99. Percurso, duração e condições
-térmicas não são controlados, portanto não demonstram ganho nem regressão
-causados pela última revisão. O fallback cresceu de ~1,28% para ~2,86%; também
-não há evidência suficiente para atribuí-lo à conclusão compartilhada.
+The full gameplay average was 36.67 FPS in log 23 and 36.61 in 24. In the
+first ~40 seconds it was 36.67 against 35.99. Route, duration and thermal
+conditions are not controlled, so they show neither a gain nor a regression
+caused by the last revision. The fallback grew from ~1.28% to ~2.86%; there is also
+not enough evidence to attribute it to the shared completion.
 
-No log 24, `submission_host_ms` fica frequentemente entre 450 e 590 ms por
-cinco segundos, enquanto `queue_submit_ms` fica em ~31–40 ms. O primeiro
-inclui espera pelo gravador e pelas cópias host, callback de submissão e
-alocação do próximo command buffer. Não é tempo de execução da GPU. Os
-novos contadores separam espera por cópias de sincronização do gravador;
-essas parcelas podem se sobrepor e não devem ser somadas ao total.
+In log 24, `submission_host_ms` is often between 450 and 590 ms per
+five seconds, while `queue_submit_ms` is ~31–40 ms. The former
+includes waiting for the recorder and host copies, the submission callback and
+allocating the next command buffer. It is not GPU execution time. The
+new counters separate waiting for copies from recorder synchronisation;
+those parts can overlap and must not be added to the total.
 
-## Diferenças encontradas e aplicabilidade
+## Differences found and applicability
 
-| Caminho | Bloodborne | GoW3 Bionic | inFAMOUS Bionic antes desta revisão |
+| Path | Bloodborne | GoW3 Bionic | inFAMOUS Bionic before this revision |
 | --- | --- | --- | --- |
-| Gravação Vulkan | Segmentos, dois gravadores por padrão em 8 CPUs; pools próprios | Um gravador | Um gravador |
-| Submissão | Assíncrona pelos gravadores, batches com ordem e conclusão próprias | Produtor espera gravação/cópias e submete | Produtor espera gravação/cópias e submete |
-| Cópias dentro de passes | Hoisting/prepass e suspensão/retomada por segmento | Sem integração equivalente do BB | Sem integração equivalente do BB |
-| Escritas `WRITE_DATA` | Espera por fontes host que sobrepõem o destino; fences continuam ordenados | Espera global por cópias | Espera global por cópias |
-| Pequena cópia em modo direto | Snapshot imediato | Entra na fila de cópias | Entra na fila de cópias |
-| Escrita CPU em bytes GPU | Twins habilitados no launcher Relaxed, limite configurado 64 KiB | Download síncrono | Download diferido, com fallback síncrono |
-| Fila de readback separada | Condicional a uma família compute sem graphics; último tick de escrita por intervalo | Sem o caminho do BB | Sem o caminho do BB |
-| Memória stream | Política própria do BB; modelo in-place desligado no launcher Android | Device fora de NVIDIA | Cached; override existente |
+| Vulkan recording | Segments, two recorders by default on 8 CPUs; own pools | One recorder | One recorder |
+| Submission | Asynchronous through the recorders, batches with their own order and completion | Producer waits for recording/copies and submits | Producer waits for recording/copies and submits |
+| Copies inside passes | Hoisting/prepass and suspend/resume per segment | No equivalent BB integration | No equivalent BB integration |
+| `WRITE_DATA` writes | Waits for host sources overlapping the destination; fences stay ordered | Global wait for copies | Global wait for copies |
+| Small copy in direct mode | Immediate snapshot | Goes into the copy queue | Goes into the copy queue |
+| CPU write into GPU bytes | Twins enabled in the Relaxed launcher, configured limit 64 KiB | Synchronous download | Deferred download, with synchronous fallback |
+| Separate readback queue | Conditional on a compute family without graphics; last write tick per range | No BB path | No BB path |
+| Stream memory | BB's own policy; in-place model off in the Android launcher | Device outside NVIDIA | Cached; existing override |
 
-### Implementado nesta revisão
+### Implemented in this revision
 
-Adaptar a espera por intervalo das cópias host, de forma independente do
-gravador paralelo do BB. As fontes são registradas em todos os caminhos
-assíncronos do buffer cache: pequenos snapshots, dados de texturas e grupos
-de uploads maiores. Antes de `WRITE_DATA`, a fila de draws é drenada para
-que fontes registradas pelo consumidor estejam visíveis. Uma escrita
-disjunta não precisa antecipar todas as cópias de outros buffers.
+Adapt the per-range wait for host copies, independently of BB's
+parallel recorder. Sources are registered on every asynchronous
+buffer cache path: small snapshots, texture data and groups
+of larger uploads. Before `WRITE_DATA`, the draw queue is drained so
+that sources registered by the consumer are visible. A disjoint
+write does not need to bring forward every copy of other buffers.
 
-Os fences e a submissão continuam usando a espera global completa. Os
-caminhos DMA que realmente escrevem pela CPU também aguardam fontes
-sobrepostas e sinais anteriores. A cópia pequena em modo direto é feita
-imediatamente: deixar o snapshot num batch executado só na próxima submissão
-poderia copiar o valor depois de um comando ter reescrito sua origem.
+Fences and submission still use the full global wait. The
+DMA paths that really write through the CPU also wait for overlapping
+sources and earlier signals. The small copy in direct mode is done
+immediately: leaving the snapshot in a batch run only at the next submission
+could copy the value after a command had rewritten its source.
 
-O rastreamento usa granularidade de 64 KiB e slots limitados. Colisões
-viram wildcard; intervalos grandes ou com overflow exigem espera completa.
-A conclusão de uma espera só aposenta fontes vistas antes de seu início:
-fontes novas continuam pendentes. Falsos positivos apenas esperam mais;
-não é permitido perder uma sobreposição.
+Tracking uses 64 KiB granularity and bounded slots. Collisions
+become wildcards; large or overflowing ranges require a full wait.
+Completing a wait only retires sources seen before it started:
+new sources stay pending. False positives only wait longer;
+losing an overlap is not allowed.
 
-O padrão está limitado ao Bionic nativo. `TLG_HOST_COPY_RANGES=0` recupera
-a política anterior para A/B. `BionicHostCopies` informa skips, esperas
-necessárias, tempo das esperas completas e sincronização com o gravador.
-Não se presume que um número elevado de skips implique ganho de FPS.
+The default is limited to native Bionic. `TLG_HOST_COPY_RANGES=0` restores
+the previous policy for A/B. `BionicHostCopies` reports skips, required
+waits, full-wait time and recorder synchronisation.
+A high number of skips is not assumed to mean an FPS gain.
 
-### Diferenças maiores que não podem ser habilitadas por uma variável
+### Bigger differences that cannot be enabled by a variable
 
-- **Gravadores paralelos e submit assíncrono:** o BB associa closures a batches
-  e segmentos, usa command pools por worker e acompanha ticks já submetidos.
-  Aqui `RecorderThread` executa cada chunk contra `current_cmdbuf`, que só muda
-  após `SyncRecording`. Retirar essa espera ou mover a submissão sem alterar
-  a propriedade dos command buffers pode gravar no buffer errado ou usar o
-  mesmo command pool concorrentemente. É uma integração estrutural; o tempo
-  de espera pelo gravador indicará sua relevância para este jogo.
-- **Twins:** o BB compara bytes guest com um snapshot anterior e preserva
-  apenas os bytes diferentes durante upload/download. O inFAMOUS ainda espera
-  pelo resultado GPU antes de liberar a escrita CPU. Essa mudança tem grande
-  potencial, mas exige conciliação de intervalos também nos readbacks diferidos,
-  uploads, unmaps e escritas fora do page tracking. Comparar valores não detecta
-  uma escrita CPU que repõe o mesmo valor antigo; portanto não é uma substituição
-  universalmente equivalente da sincronização. Não foi ativada por semelhança.
-- **Fila separada de readback:** além de uma fila compatível, o BB rastreia o
-  último tick de escrita de cada região e cria buffers compartilháveis entre
-  famílias. O log atual não informa se o driver do aparelho oferece a família
-  exigida. A existência do código não comprova que esse ganho esteja ativo
-  no Bloodborne rodando no mesmo Adreno.
-- **Stream Device/Cached:** a diferença real de tipos de memória selecionados
-  no Adreno precisa ser verificada; a política por vendor do GoW3 inclui decisões
-  para GPUs desktop. Trocar o rótulo não demonstra mudança física nem ganho.
+- **Parallel recorders and asynchronous submit:** BB ties closures to batches
+  and segments, uses per-worker command pools and tracks ticks already submitted.
+  Here `RecorderThread` runs each chunk against `current_cmdbuf`, which only changes
+  after `SyncRecording`. Removing that wait or moving submission without changing
+  command buffer ownership could record into the wrong buffer or use the
+  same command pool concurrently. It is a structural integration; the recorder
+  wait time will show how relevant it is for this game.
+- **Twins:** BB compares guest bytes with an earlier snapshot and keeps
+  only the differing bytes during upload/download. inFAMOUS still waits
+  for the GPU result before releasing the CPU write. This change has great
+  potential, but requires reconciling ranges in deferred readbacks too,
+  uploads, unmaps and writes outside page tracking. Comparing values does not detect
+  a CPU write that restores the same old value; so it is not a universally
+  equivalent replacement for synchronisation. It was not enabled on resemblance alone.
+- **Separate readback queue:** besides a compatible queue, BB tracks the
+  last write tick of each region and creates buffers shareable across
+  families. The current log does not say whether the device's driver offers the
+  required family. The code existing does not prove that this gain is active
+  in Bloodborne running on the same Adreno.
+- **Device/Cached stream:** the real difference in memory types selected
+  on Adreno needs to be checked; GoW3's per-vendor policy includes decisions
+  for desktop GPUs. Changing the label does not show a physical change or a gain.
 
-## Bachata: fatos confirmados e limite da comparação
+## Bachata: confirmed facts and the limits of the comparison
 
-O diagnóstico executa core025, Relaxed, linear images off, copy GPU buffers on,
-direct memory access off e os mesmos 12 patches de resolução/efeitos. Seu
-driver é Turnip whitebelyash 26.2.99; o port mantém o V37 Patched solicitado.
-O log registra `GPU buffer publication mode=disabled; using synchronous
-publication`; isso não descreve todas as formas de readback, mas impede
-assumir que qualquer mecanismo assíncrono do código público estava ativo.
+The diagnostic runs core025, Relaxed, linear images off, copy GPU buffers on,
+direct memory access off and the same 12 resolution/effects patches. Its
+driver is Turnip whitebelyash 26.2.99; the port keeps the requested V37 Patched.
+The log records `GPU buffer publication mode=disabled; using synchronous
+publication`; that does not describe every form of readback, but it rules out
+assuming that any asynchronous mechanism in the public code was active.
 
-No código de referência, o buffer cache usa buffers por intervalos e faz
-`DownloadBufferMemory<false>` nas falhas CPU, com download ring e `Finish`.
-O port usa arenas sparse, rastreamento de páginas e snapshots diferidos.
-Os modelos de memória são diferentes: copiar isoladamente a política de GC
-ou o tamanho do ring não torna os caminhos equivalentes. A publicação
-assíncrona de cópias antigas também não substitui a proteção por versões
-usada pelos readbacks diferidos atuais.
+In the reference code, the buffer cache uses per-range buffers and does
+`DownloadBufferMemory<false>` on CPU faults, with a download ring and `Finish`.
+The port uses sparse arenas, page tracking and deferred snapshots.
+The memory models are different: copying the GC policy or the ring size
+in isolation does not make the paths equivalent. Asynchronous publishing
+of old copies also does not replace the version-based protection
+used by the current deferred readbacks.
 
-O GoW3 não contém uma otimização universal ausente que explique por si só
-este patamar: preparação, orçamento móvel de shaders e execução direta já
-foram adaptados. Seus shaders, quantidade de draws, passes e padrões de
-memória são de outro jogo. Superar o Bachata nele não estabelece um ganho
-percentual transferível para Second Son.
+GoW3 does not contain a missing universal optimisation that on its own explains
+this level: preparation, the mobile shader budget and direct execution have already
+been adapted. Its shaders, draw counts, passes and memory patterns
+belong to another game. Beating Bachata there does not establish a
+percentage gain transferable to Second Son.
 
-## Validação desta revisão
+## Validation of this revision
 
-Testes compilam o rastreador real, os métodos reais de espera e cópia, e
-o handler `RunWriteData`. Exercitam fronteira de granularidade, colisão,
-wildcard, overflow, fontes novas durante uma espera, preservação do snapshot
-antes de sobrescrever a origem, destino disjunto, manutenção dos fences,
-override de A/B e política original fora do Bionic. Continuam necessários
-gameplay e inspeção visual no aparelho; testes host não medem GPU Adreno.
+Tests build the real tracker, the real wait and copy methods, and
+the `RunWriteData` handler. They exercise the granularity boundary, collisions,
+wildcards, overflow, new sources during a wait, snapshot preservation
+before overwriting the source, disjoint destinations, keeping the fences,
+the A/B override and the original policy outside Bionic. Gameplay and visual
+inspection on the device are still needed; host tests do not measure the Adreno GPU.

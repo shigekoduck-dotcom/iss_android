@@ -13,16 +13,16 @@ public final class BionicSaveArchive {
  private static final long MAX_BYTES=1024L*1024*1024;
  private static final int MAX_ENTRIES=20000;
  private BionicSaveArchive(){}
- private static void mkdir(File f)throws IOException {if(!f.isDirectory()&&!f.mkdirs())throw new IOException("Não foi possível criar "+f.getName());}
- private static File[] children(File f)throws IOException {File[] a=f.listFiles();if(a==null)throw new IOException("Não foi possível ler "+f.getName());Arrays.sort(a,Comparator.comparing(File::getName));return a;}
+ private static void mkdir(File f)throws IOException {if(!f.isDirectory()&&!f.mkdirs())throw new IOException("Could not create "+f.getName());}
+ private static File[] children(File f)throws IOException {File[] a=f.listFiles();if(a==null)throw new IOException("Could not read "+f.getName());Arrays.sort(a,Comparator.comparing(File::getName));return a;}
  private static void remove(File f)throws IOException {
   if(!f.exists())return;
-  if(Files.isSymbolicLink(f.toPath()))throw new IOException("Link simbólico não permitido no save");
+  if(Files.isSymbolicLink(f.toPath()))throw new IOException("Symbolic links are not allowed in saves");
   if(f.isDirectory())for(File c:children(f))remove(c);
-  if(!f.delete())throw new IOException("Não foi possível remover arquivo temporário");
+  if(!f.delete())throw new IOException("Could not remove a temporary file");
  }
  private static void copy(File from,File to)throws IOException {
-  if(Files.isSymbolicLink(from.toPath()))throw new IOException("Link simbólico não permitido no save");
+  if(Files.isSymbolicLink(from.toPath()))throw new IOException("Symbolic links are not allowed in saves");
   if(from.isDirectory()){mkdir(to);for(File c:children(from))copy(c,new File(to,c.getName()));}
   else {mkdir(to.getParentFile());try(InputStream in=new FileInputStream(from);FileOutputStream out=new FileOutputStream(to)){transfer(in,out);out.getFD().sync();}}
  }
@@ -30,13 +30,13 @@ public final class BionicSaveArchive {
  public static boolean hasSaves(File root){if(!root.isDirectory())return false;File[] a=root.listFiles();if(a==null)return false;for(File f:a){if(f.isFile())return true;if(f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&hasSaves(f))return true;}return false;}
  public static void exportSaves(File root,OutputStream output)throws IOException {
   recover(root);
-  if(!hasSaves(root))throw new IOException("Ainda não há saves para exportar.");
+  if(!hasSaves(root))throw new IOException("There are no saves to export yet.");
   // Do not close the SAF stream: finish the archive before the caller closes it.
   ZipOutputStream zip=new ZipOutputStream(output);zip.setLevel(1);
   zipTree(root,"savedata/",zip);zip.finish();zip.flush();
  }
  private static void zipTree(File file,String name,ZipOutputStream zip)throws IOException {
-  if(Files.isSymbolicLink(file.toPath()))throw new IOException("Link simbólico não permitido no save");
+  if(Files.isSymbolicLink(file.toPath()))throw new IOException("Symbolic links are not allowed in saves");
   ZipEntry e=new ZipEntry(name);e.setTime(file.lastModified());zip.putNextEntry(e);
   if(file.isDirectory()){
    zip.closeEntry();
@@ -59,13 +59,13 @@ public final class BionicSaveArchive {
   ZipInputStream zip=new ZipInputStream(input);Set<String> seen=new HashSet<>();long total=0;int entries=0;
   ZipEntry e;byte[] b=new byte[65536];
   while((e=zip.getNextEntry())!=null){
-   if(++entries>MAX_ENTRIES)throw new IOException("ZIP com arquivos demais.");
+   if(++entries>MAX_ENTRIES)throw new IOException("The ZIP has too many files.");
    String name=e.getName().replace('\\','/');
-   if(name.length()>1024||name.startsWith("/")||name.indexOf(':')>=0||name.indexOf('\0')>=0)throw new IOException("Caminho inválido no ZIP.");
-   for(String part:name.split("/"))if(part.equals(".."))throw new IOException("Caminho inválido no ZIP.");
+   if(name.length()>1024||name.startsWith("/")||name.indexOf(':')>=0||name.indexOf('\0')>=0)throw new IOException("Invalid path in the ZIP.");
+   for(String part:name.split("/"))if(part.equals(".."))throw new IOException("Invalid path in the ZIP.");
    File out=new File(target,name).getCanonicalFile();
-   if(!out.toPath().startsWith(target.getCanonicalFile().toPath())||out.equals(target.getCanonicalFile()))throw new IOException("Caminho inválido no ZIP.");
-   if(!seen.add(out.getPath()))throw new IOException("Arquivo duplicado no ZIP.");
+   if(!out.toPath().startsWith(target.getCanonicalFile().toPath())||out.equals(target.getCanonicalFile()))throw new IOException("Invalid path in the ZIP.");
+   if(!seen.add(out.getPath()))throw new IOException("Duplicate file in the ZIP.");
    if(e.isDirectory()){mkdir(out);continue;}
    mkdir(out.getParentFile());
    try(FileOutputStream stream=new FileOutputStream(out)){
@@ -73,7 +73,7 @@ public final class BionicSaveArchive {
    }
    zip.closeEntry(); // validates each entry's CRC before a save can be committed
   }
-  if(entries==0)throw new IOException("ZIP vazio ou inválido.");
+  if(entries==0)throw new IOException("The ZIP is empty or invalid.");
  }
  private static boolean slot(String name){return name.matches("infamousss[A-Za-z0-9_-]*")&&name.length()<32;}
  private static boolean containsSlots(File dir)throws IOException {for(File f:children(dir))if(f.isDirectory()&&slot(f.getName())&&hasSaves(f))return true;return false;}
@@ -87,7 +87,7 @@ public final class BionicSaveArchive {
   for(File child:children(dir))if(child.isDirectory()&&!child.getName().equals("__MACOSX"))findRoots(child,title,depth+1,titles,loose);
  }
  public static int importSaves(File root,InputStream input,String title)throws IOException {
-  if(title==null||!title.matches("CUSA[0-9]{5}"))throw new IOException("Selecione a pasta do jogo antes de importar saves.");
+  if(title==null||!title.matches("CUSA[0-9]{5}"))throw new IOException("Select the game folder before importing saves.");
   recover(root);
   File parent=root.getAbsoluteFile().getParentFile();mkdir(parent);
   File work=new File(parent,".save-import-"+UUID.randomUUID());mkdir(work);
@@ -96,12 +96,12 @@ public final class BionicSaveArchive {
    File unpacked=new File(work,"unpacked");mkdir(unpacked);unzip(input,unpacked);
    List<File> titles=new ArrayList<>(),loose=new ArrayList<>();findRoots(unpacked,title,0,titles,loose);
    List<File> roots=titles.isEmpty()?loose:titles;
-   if(roots.size()!=1)throw new IOException(roots.isEmpty()?"Nenhum save inFAMOUS descriptografado compatível com "+title+" encontrado no ZIP.":"ZIP ambíguo: exporte apenas um conjunto de saves.");
+   if(roots.size()!=1)throw new IOException(roots.isEmpty()?"No decrypted inFAMOUS save compatible with "+title+" was found in the ZIP.":"Ambiguous ZIP: export only one set of saves.");
    File source=roots.get(0);mkdir(replacement);if(root.exists())copy(root,replacement);
    File destination=new File(replacement,"1/"+title);mkdir(destination);int count=0;
    for(File entry:children(source)){
     if(!entry.isDirectory()||!slot(entry.getName()))continue;
-    if(!hasSaves(entry))throw new IOException("Pasta de save vazia: "+entry.getName());
+    if(!hasSaves(entry))throw new IOException("Empty save folder: "+entry.getName());
     File dest=new File(destination,entry.getName());remove(dest);copy(entry,dest);
     File meta=new File(destination,entry.getName()+".sce_sys");remove(meta);
     File sidecar=new File(source,entry.getName()+".sce_sys");
@@ -112,12 +112,12 @@ public final class BionicSaveArchive {
    File memory=new File(source.getParentFile(),title+".memory");
    if(!memory.isDirectory())memory=new File(source,title+".memory");
    if(memory.isDirectory()){File dest=new File(destination.getParentFile(),title+".memory");remove(dest);copy(memory,dest);}
-   if(count==0)throw new IOException("Nenhum slot de save reconhecido.");
+   if(count==0)throw new IOException("No recognized save slot.");
    // Rename on the same filesystem: a rejected/truncated ZIP never touches the live saves.
-   if(root.exists()&&!root.renameTo(previous))throw new IOException("Não foi possível preparar a troca dos saves.");
+   if(root.exists()&&!root.renameTo(previous))throw new IOException("Could not prepare the save swap.");
    if(!replacement.renameTo(root)){
-    if(previous.exists()&&!previous.renameTo(root))throw new IOException("Falha ao restaurar saves anteriores. Cópia preservada em "+previous);
-    throw new IOException("Falha ao instalar saves; os anteriores foram preservados.");
+    if(previous.exists()&&!previous.renameTo(root))throw new IOException("Could not restore the previous saves. A copy was kept in "+previous);
+    throw new IOException("Could not install the saves; the previous ones were kept.");
    }
    committed=true;return count;
   } finally {
@@ -134,14 +134,14 @@ public final class BionicSaveArchive {
    work.add(f);File old=new File(f,"previous");if(old.isDirectory())previous.add(old);
   }
   if(!root.exists()&&!previous.isEmpty()){
-   if(previous.size()!=1||!previous.get(0).renameTo(root))throw new IOException("Não foi possível recuperar a transferência interrompida. Os saves anteriores continuam preservados.");
+   if(previous.size()!=1||!previous.get(0).renameTo(root))throw new IOException("Could not recover the interrupted transfer. The previous saves are still kept.");
   }
-  if(root.exists()&&!root.isDirectory())throw new IOException("Pasta de saves inválida.");
+  if(root.exists()&&!root.isDirectory())throw new IOException("Invalid save folder.");
   for(File f:work)remove(f);
  }
  public static String readTitle(File game)throws IOException {
   File sfo=new File(game,"sce_sys/param.sfo");
-  if(sfo.length()<20||sfo.length()>1024*1024)throw new IOException("param.sfo inválido: selecione novamente a pasta do jogo.");
+  if(sfo.length()<20||sfo.length()>1024*1024)throw new IOException("Invalid param.sfo: select the game folder again.");
   byte[] data=new byte[(int)sfo.length()];try(DataInputStream in=new DataInputStream(new FileInputStream(sfo))){in.readFully(data);}
   try {
    ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
@@ -159,6 +159,6 @@ public final class BionicSaveArchive {
     if(title.matches("CUSA[0-9]{5}"))return title;
    }
   }catch(RuntimeException ignored){}
-  throw new IOException("TITLE_ID não encontrado no param.sfo.");
+  throw new IOException("TITLE_ID not found in param.sfo.");
  }
 }

@@ -20,6 +20,4 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh pr edit "$PR" -R "$GITHUB_REPOSITORY" --base developer
-          gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "PRs vão para a \`developer\`; a \`main\` só recebe as versões estáveis. Mudei a base desta PR para a \`developer\`.
-
-          PRs go to \`developer\`; \`main\` only takes stable releases. This PR now targets \`developer\`."
+          gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "PRs go to \`developer\`; \`main\` only takes stable releases. This PR now targets \`developer\`."

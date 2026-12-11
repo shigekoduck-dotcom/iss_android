@@ -18,62 +18,62 @@ A 12.3-second freeze recovered and texture allocation reached ~6 GiB against a
 ~3 GiB configured budget. No assumption is made that a display mode or FPS HUD
 will fix these independent GPU memory / frame pacing problems.
 
-## Patches internos inFAMOUS CUSA00004 01.00
+## Internal patches for inFAMOUS CUSA00004 01.00
 
-O XML enviado contém cinco patches para **01.00**: renderização interna
-1280x720 ou 1600x900 (exclusivos), desativar Motion Blur, Depth of Field e
-Depth Blur. São opções independentes, inicialmente desligadas.
+The supplied XML contains five patches for **01.00**: internal rendering at
+1280x720 or 1600x900 (mutually exclusive), and turning off motion blur, depth of field and
+depth blur. They are independent options, off by default.
 
-O seletor Android envia a seleção pelo `ISS_PATCHES` ao compilador de
-patches. Os `Type="mask"` são procurados unicamente na memória executável
-file-backed de `eboot.bin` dentro do `boot-linked.bin`. Cada assinatura
-exige correspondência única e cada escrita precisa ficar na região válida.
-Uma assinatura ausente, duplicada ou sobreposta interrompe a seleção com
-erro explícito, sem gerar `patches.bin` parcial nem tocar o eboot original.
+The Android selector sends the selection through `ISS_PATCHES` to the patch
+compiler. `Type="mask"` patches are searched only in the file-backed executable
+memory of `eboot.bin` inside `boot-linked.bin`. Each signature
+must match exactly once and each write must stay inside the valid region.
+A missing, duplicated or overlapping signature stops the selection with an
+explicit error, without producing a partial `patches.bin` or touching the original eboot.
 
-Os arquivos experimentais enviados têm `CUSA00223` e `01.07` ou
-`AppVer=mask`: não são carregados na CUSA00004 01.00. Os XMLs não contêm
-patch de sombras; não inventar offsets. A opção "resolução de saída" é
-independente do patch de **resolução interna**.
+The experimental files supplied are for `CUSA00223` and `01.07` or
+`AppVer=mask`: they are not loaded on CUSA00004 01.00. The XMLs contain no
+shadow patch; do not invent offsets. The "output resolution" option is
+independent of the **internal resolution** patch.
 
-## Comparação com BACHATA S4 0.2.5 Linux/glibc (17/10/2026)
+## Comparison with BACHATA S4 0.2.5 Linux/glibc (17/10/2026)
 
-APK de referência: `bachatas4-0.2.5-release(1).apk`. Contém dois
-runtimes ARM64 distintos: `lib/arm64-v8a/libbachata_native_runtime.so`
-(Android Bionic) e `assets/runtime/runtime.zip`, com
+Reference APK: `bachatas4-0.2.5-release(1).apk`. It contains two
+distinct ARM64 runtimes: `lib/arm64-v8a/libbachata_native_runtime.so`
+(Android Bionic) and `assets/runtime/runtime.zip`, with
 `host/shadps4-arm64-fex` (Linux/glibc, ~75 MB, build ID
-`b505e6d4f2dbf557e2d9577ca9029281d685fb96`). Portanto não é
-correto comparar só Bionic. O runtime Linux usa a distribuição glibc
-e integra FEX, Mesa/Vortek e interfaces gráficas específicas do BACHATA.
+`b505e6d4f2dbf557e2d9577ca9029281d685fb96`). So it is not
+correct to compare only Bionic. The Linux runtime uses the glibc distribution
+and integrates FEX, Mesa/Vortek and BACHATA-specific graphics interfaces.
 
-A branch `zenithblue-oss/shadps4-arm64` foi conferida nos módulos
-`image.cpp`, `image_info.cpp`, `texture_cache.cpp` e `pad.cpp`.
-`iss_android` já contém cópia de imagens 2D/3D com tratamento do número
-de camadas, fallback Vulkan para formatos que não aceitam uso de storage,
-cálculo de tamanho de texturas tiled e backports próprios. Não
-substituir componentes equivalentes por implementações antigas: isso
-poderia introduzir regressões, e o core BACHATA não é compatível
-diretamente com o presenter e o loader específicos do port de inFAMOUS.
+The `zenithblue-oss/shadps4-arm64` branch was checked in the
+`image.cpp`, `image_info.cpp`, `texture_cache.cpp` and `pad.cpp` modules.
+`iss_android` already has 2D/3D image copies that handle the layer
+count, a Vulkan fallback for formats that do not support storage use,
+tiled texture size calculation and its own backports. Do not
+replace equivalent components with older implementations: that
+could introduce regressions, and the BACHATA core is not directly compatible
+with the presenter and loader specific to the inFAMOUS port.
 
-O log do jogo demonstra pressão gráfica grande, mas **não prova que
-ela cause os erros visuais**. Observou-se `BP09=0` e cópia de imagem
-com 1 camada na origem e 256 no destino, mais variação de frametime.
-A correção de alias de LUT 1D/2D `BP09`, já existente no fork, passa a
-ser habilitada por padrão no launcher Android e permanece configurável.
-`TLG_BC_TINY` é opcional, desativado inicialmente. A alteração
-isolada de `BP09` tem fundamento na origem das texturas; não se
-declara que corrigiu todas as texturas ou o flicker antes do teste
-na Adreno 830. Os patches internos CUSA00004 v01.00 continuam separados
-e preservados.
+The game log shows heavy graphics pressure, but **does not prove that
+it causes the visual errors**. `BP09=0` was observed, plus an image copy
+with 1 layer at the source and 256 at the destination, and frame-time variation.
+The 1D/2D LUT alias fix `BP09`, which already existed in the fork, is now
+enabled by default in the Android launcher and stays configurable.
+`TLG_BC_TINY` is optional and off by default. The isolated `BP09`
+change is grounded in where the textures come from; it is not
+claimed to have fixed all textures or the flicker before a test
+on the Adreno 830. The CUSA00004 v01.00 internal patches stay separate
+and preserved.
 
-Spray: somente o controle **virtual Android** no modo de movimento
-sintético foi ajustado (0.48 vs 1.2 rad/s, filtro da direção da
-alavanca ~100 ms, integração limitada a 50 ms e ângulos menores).
-Outros sticks, teclado, controles SDL reais, R2, Cross e comandos
-normais não foram modificados.
+Spray: only the **Android virtual** controller in synthetic motion mode
+was tuned (0.48 vs 1.2 rad/s, ~100 ms stick-direction filter,
+integration capped at 50 ms and smaller angles).
+Other sticks, keyboard, real SDL controllers, R2, Cross and normal
+commands were not changed.
 
-Exibição: FIT = 16:9 sem cortes (barras proporcionais); STRETCH =
-ocupa a tela toda, sem cortar HUD (proporção distorcida); CROP =
-preenchimento proporcional que corta bordas, opção explícita.
-A barra de navegação/status Android não deve diminuir a imagem em FIT:
-todos os modos usam janela imersiva.
+Display: FIT = 16:9 uncropped (proportional bars); STRETCH =
+fills the whole screen without cutting the HUD (distorted aspect); CROP =
+proportional fill that crops the edges, an explicit option.
+The Android navigation/status bar must not shrink the image in FIT:
+all modes use an immersive window.

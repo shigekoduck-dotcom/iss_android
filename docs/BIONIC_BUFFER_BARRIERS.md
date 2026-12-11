@@ -1,79 +1,79 @@
-# Barreiras de buffers e publicação para a CPU
+# Buffer barriers and publishing to the CPU
 
-## Problema concreto
+## The concrete problem
 
-`Runtime::FlushBarriers` reúne somente os acessos do tracker de buffers na
-`MemoryBarrier2`; os estados de imagens são dependências separadas.
-Mesmo assim, o destino era `ALL_COMMANDS / MEMORY_READ | MEMORY_WRITE`.
-No mapper de acessos do Turnip isso inclui profundidade, render targets,
-input attachments, descritores e RTU, além dos consumidores de buffers.
+`Runtime::FlushBarriers` gathers only the buffer tracker's accesses into
+`MemoryBarrier2`; image states are separate dependencies.
+Even so, the destination was `ALL_COMMANDS / MEMORY_READ | MEMORY_WRITE`.
+In Turnip's access mapper this includes depth, render targets,
+input attachments, descriptors and RTU, besides the buffer consumers.
 
-O readback mapeado também marcava qualquer escrita da arena com uma barreira
-de publicação `ALL_COMMANDS / MEMORY_WRITE -> HOST / HOST_READ` por submissão.
-Assim, uma escrita de shader era apresentada como se pudesse incluir escritas
-de profundidade, cor, CP e sysmem. O limite não era só trabalho de CPU: essas
-categorias alimentam a emissão de operações de cache do driver.
+Mapped readback also marked any arena write with a publish barrier
+`ALL_COMMANDS / MEMORY_WRITE -> HOST / HOST_READ` per submission.
+So a shader write was presented as if it could include depth,
+colour, CP and sysmem writes. The cost was not only CPU work: these
+categories feed the driver's emission of cache operations.
 
-## Correção
+## Fix
 
-* Bionic usa como destino do tracker todos os consumidores de buffers
-  implementados: indirect, index, vertex, uniform, shader read/write e transfer
-  read/write. O estágio continua ALL_COMMANDS. Não se limita ao próximo draw:
-  o flush limpa o tracker inteiro e precisa cobrir os usos posteriores também.
-* Produtores genéricos ou não modelados mantêm o destino conservador anterior.
-  Outros sistemas mantêm o comportamento anterior.
-* A publicação para a CPU acumula os estágios e acessos das escritas realmente
-  notificadas, incluindo todos os intervalos exatos dos lotes de CopyBuffer.
-  A submissão consome e zera esse acumulador. A chamada sem argumentos continua
-  conservadora para um produtor desconhecido.
-* O tracker agora reconhece indirect command read. Os caminhos de draw/dispatch
-  já o notificavam, mas READ_MASK não o registrava como leitura; isso podia
-  perder uma dependência de execução para um escritor posterior.
+* Bionic uses every implemented buffer consumer as the tracker's destination:
+  indirect, index, vertex, uniform, shader read/write and transfer
+  read/write. The stage stays ALL_COMMANDS. It is not limited to the next draw:
+  the flush clears the whole tracker and must cover later uses too.
+* Generic or unmodelled producers keep the previous conservative destination.
+  Other systems keep the previous behaviour.
+* Publishing to the CPU accumulates the stages and accesses of the writes actually
+  notified, including all exact ranges of CopyBuffer batches.
+  Submission consumes and resets that accumulator. The call without arguments stays
+  conservative for an unknown producer.
+* The tracker now recognises indirect command read. The draw/dispatch paths
+  already notified it, but READ_MASK did not record it as a read; that could
+  lose an execution dependency for a later writer.
 
-Não se alteram estados/layouts de imagens, wait de conclusão, coerência de
-memória, invalidação noncoherent, snapshots parciais ou preservação de escritas
-da CPU. Imagens usam alocações próprias; aliases de memória guest são
-sincronizados por cópias e transições, não por alias físico com a arena.
+Image states/layouts, completion waits, memory coherence,
+noncoherent invalidation, partial snapshots and preservation of CPU writes
+are not changed. Images use their own allocations; guest memory aliases are
+synchronised through copies and transitions, not through a physical alias with the arena.
 
-## Verificação no driver
+## Checking against the driver
 
-O binário Gen8 V37 Patched fixado em driver.json tem SHA256
-`31b4f16fed6bc0c60d80715067845d1ae34761fcbc1fc37e41e80d1de29a8b4e` e
-identifica Mesa `26.3.0-devel git-aa35464ee5`. O release também contém patches
-downstream; a referência abaixo verifica os algoritmos da base upstream,
-sem afirmar que representa todo o fonte do binário.
+The Gen8 V37 Patched binary pinned in driver.json has SHA256
+`31b4f16fed6bc0c60d80715067845d1ae34761fcbc1fc37e41e80d1de29a8b4e` and
+identifies as Mesa `26.3.0-devel git-aa35464ee5`. The release also contains downstream
+patches; the reference below checks the upstream base algorithms,
+without claiming it represents all of the binary's source.
 
-O teste offline compila `vk2tu_access`, seus filtros e `tu_flush_for_access`
-do commit [aa35464ee50c1311eb6cebb9882d02738642b692](https://github.com/chaotic-cx/mesa-mirror/tree/aa35464ee50c1311eb6cebb9882d02738642b692/src/freedreno/vulkan),
-com os enums originais, Vulkan-Headers e a implementação real das nossas
-barreiras. O trecho MIT está preservado no fixture, com atribuição.
+The offline test builds `vk2tu_access`, its filters and `tu_flush_for_access`
+from commit [aa35464ee50c1311eb6cebb9882d02738642b692](https://github.com/chaotic-cx/mesa-mirror/tree/aa35464ee50c1311eb6cebb9882d02738642b692/src/freedreno/vulkan),
+with the original enums, Vulkan-Headers and the real implementation of our
+barriers. The MIT excerpt is kept in the fixture, with attribution.
 
-| Caso, cache sem sujeira anterior | Antes | Depois |
+| Case, cache with no prior dirt | Before | After |
 | --- | --- | --- |
-| Buffer shader/copy, sysmem, destino global | Invalidação de profundidade solicitada | Nenhuma operação de profundidade solicitada |
-| Shader da arena -> host | Clean UCHE, clean cor/profundidade em sysmem, wait de escritas CP | Clean UCHE |
-| Copy da arena -> host, sysmem | Categorias genéricas | Clean cor preservado, pois Turnip usa CCU na cópia |
-| Shader + copy -> host, sysmem | Categorias genéricas | Clean UCHE e cor preservados |
-| Sujeira real anterior de cor/profundidade -> host | Cleans necessários | Cleans necessários preservados |
+| Shader/copy buffer, sysmem, global destination | Depth invalidation requested | No depth operation requested |
+| Arena shader -> host | Clean UCHE, clean colour/depth in sysmem, wait for CP writes | Clean UCHE |
+| Arena copy -> host, sysmem | Generic categories | Colour clean kept, since Turnip uses CCU for the copy |
+| Shader + copy -> host, sysmem | Generic categories | Clean UCHE and colour kept |
+| Real prior colour/depth dirt -> host | Required cleans | Required cleans kept |
 
-No caminho de emissão, a invalidação de profundidade inclui uma limpeza
-anterior; evitá-la elimina essa sequência causada artificialmente pelo buffer.
-Isso não remove as limpezas obrigatórias do fim do command buffer nem as que
-outras dependências de imagens realmente exigem.
+On the emission path, a depth invalidation includes a prior clean;
+avoiding it removes that sequence artificially caused by the buffer.
+This does not remove the mandatory cleans at the end of the command buffer or those
+that other image dependencies really require.
 
-Os testes cobrem sysmem/GMEM, sparse aliasing ligado/desligado, shaders,
-cópias e misturas. Para 12.000 estados aleatórios de cache, verificam que a
-barreira nova cobre as operações necessárias de cada um dos oito consumidores
-de buffers: 96.000 comparações. Também verificam snapshots da fila deferred,
-preservação exata da barreira de imagem, reset do tracker e da época, acumulação
-e reset entre submissões e fallback conservador. O teste de write hook executa
-AccessBuffer/CopyBuffer reais e o teste de readback conserva todos os cenários
-de visibilidade e publicação anteriores. A CI repete com os headers fixados.
+The tests cover sysmem/GMEM, sparse aliasing on/off, shaders,
+copies and mixes. For 12,000 random cache states, they check that the
+new barrier covers the operations each of the eight buffer consumers
+needs: 96,000 comparisons. They also check deferred-queue snapshots,
+exact preservation of the image barrier, tracker and epoch reset, accumulation
+and reset between submissions and the conservative fallback. The write hook test runs
+the real AccessBuffer/CopyBuffer and the readback test keeps all the previous
+visibility and publishing scenarios. CI repeats with the pinned headers.
 
-Esses resultados demonstram operações de cache desnecessárias solicitadas
-pelo código anterior e sua remoção no algoritmo do driver. Não medem FPS,
-frequência dessas barreiras no trecho do jogo nem garantem o tamanho do ganho
-no aparelho. Nenhum ganho de host fixture é apresentado como FPS.
+These results show unnecessary cache operations requested
+by the previous code and their removal in the driver's algorithm. They do not measure FPS,
+how often these barriers occur in the game, or guarantee the size of the gain
+on the device. No host fixture gain is presented as FPS.
 
-Validação local: suíte completa, 91 testes aprovados em 83,760 s, com UBSan
-nos fixtures C++. Compilação Android completa é validada pela workflow Bionic.
+Local validation: full suite, 91 tests passed in 83.760 s, with UBSan
+on the C++ fixtures. A complete Android build is validated by the Bionic workflow.

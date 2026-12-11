@@ -199,9 +199,9 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
        if(!booting && !in.ready())out.flush();
        if(booting){
         out.flush();
-        if(line.startsWith("GPU: window"))bootMessage("Vulkan pronto. Carregando o jogo…");
-        else if(line.startsWith("Starting linked module"))bootMessage("Inicializando os módulos do jogo…");
-        else if(line.startsWith("AOT: image checked"))bootMessage("Código ARM64 carregado. Aguardando vídeo…");
+        if(line.startsWith("GPU: window"))bootMessage("Vulkan ready. Loading the game…");
+        else if(line.startsWith("Starting linked module"))bootMessage("Starting game modules…");
+        else if(line.startsWith("AOT: image checked"))bootMessage("ARM64 code loaded. Waiting for video…");
         if(lastFrames>=0)booting=false;
        }
       }

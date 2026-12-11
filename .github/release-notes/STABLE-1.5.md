@@ -1,4 +1,4 @@
-**1.5: everything from the betas since 1.0, as a stable release.** / **1.5: tudo o que veio nas betas desde a 1.0, em versão estável.**
+**1.5: everything from the betas since 1.0, as a stable release.**
 
 ## What's new
 - **inFAMOUS First Light** (US CUSA00575, update 1.04), with its own saves, settings, mods, DLC and trophies; **European 1.07** (CUSA00004) and the **Paper Trail** DLC.
@@ -18,22 +18,3 @@
 - Linux is experimental; **inFAMOUS Second Son (classic)**, the old launcher, is unsupported. No in-launcher remapping for the graffiti keys yet.
 
 Credits: HayatoG, sunnyGeezy and every contributor; Weysincha, Playdbunny, SrCapuchino, Kagefortysix, Xarishark and everyone who reported problems. Thank you!
-
-## Novidades
-- **inFAMOUS First Light** (EUA CUSA00575, update 1.04), com saves, configurações, mods, DLC e troféus próprios; **1.07 europeu** (CUSA00004) e o DLC **Paper Trail**.
-- **Muito menos memória** na iluminação noturna: cerca de 2,6 GB a menos de VRAM e 1,9 GB a menos de RAM (3440×1440, RTX 3080 Ti), mesma imagem.
-- **Renderização mais rápida**, com o shader de iluminação rápido recriado no seu PC a partir dos seus próprios arquivos (87–95 FPS em 3440×1440 nativo numa RTX 3080 Ti; outras GPUs não medidas). `ISS_LIGHTING_LOCAL=0` desliga.
-- **Launcher com visual de console**, navegação por controle, troféus dos dois jogos, **Benchmark PC**, **Sua última sessão**, suporte ao RecompLauncher e atualização na mesma pasta mais segura.
-- **Gráficos:** FSR 3.1 e NVIDIA DLSS, ultrawide nativo, HDR, limite de 60 FPS e novos perfis.
-- **Controles:** mira direta pelo mouse, remapeamento completo, alto-falante e lightbar do DualSense / DualShock 4 e nova arte de botões de teclado, mouse e Xbox que segue as suas teclas.
-- **Mods:** modo deus, energia e mísseis infinitos, impulso de vídeo infinito, cheats da comunidade.
-- **Corrigidos:** a escotilha da introdução que não abria, a fumaça piscando, a "Black City" sem luz, a Seattle preta depois da Space Needle, a tela branca ao absorver um poder novo e a RAM que crescia.
-- **Desde a beta de 03/12:** roda de poderes e troca de karma não dependem mais uma da outra, a primeira abertura da roda não engasga e salvar configurações preserva todas as chaves do `tlg.ini`.
-
-**Problemas conhecidos**
-- Há relato de **crash ou congelamento ao trocar de karma** (#955); ainda não reproduzido.
-- Engasgos que pioram depois de 10–20 minutos (#929), tela branca em alguns vídeos do mundo aberto (#927) e erro ao iniciar com o ASLR do Windows ligado (#934) são relatos em aberto.
-- As cores da nova arte de botões **não** foram conferidas tela a tela antes desta versão.
-- O Linux é experimental; o **inFAMOUS Second Son (classic)**, o launcher antigo, não tem suporte. Ainda não há remapeamento das teclas do grafite pelo launcher.
-
-Créditos: HayatoG, sunnyGeezy e todos os contribuidores; Weysincha, Playdbunny, SrCapuchino, Kagefortysix, Xarishark e quem relatou problemas. Obrigado!

@@ -1,92 +1,92 @@
-# Resultado dos logs 12/13 e armazenamento de especializações
+# Results of logs 12/13 and specialization storage
 
-## Resultado no aparelho
+## Result on the device
 
-Os logs completos 12 (477 linhas) e 13 (484 linhas) executam `4c452c4`,
-1280x720, Relaxed, DMA desligado, Adreno 830 e Turnip Gen8 V37 Patched.
-O reuso de descritores estava ligado. Somadas todas as janelas, houve
-13.562.368 misses, zero hits e zero bypasses por command buffer bruto.
-A alteração anterior não poupou nenhuma chamada nesses testes.
+The full logs 12 (477 lines) and 13 (484 lines) run `4c452c4`,
+1280x720, Relaxed, DMA off, Adreno 830 and Turnip Gen8 V37 Patched.
+Descriptor reuse was on. Summed over all windows, there were
+13,562,368 misses, zero hits and zero bypasses per raw command buffer.
+The previous change did not save a single call in these tests.
 
-Mesmo recorte relativo dos relatórios BionicPerf, índices 5–9:
+Same relative slice of the BionicPerf reports, indices 5–9:
 
-| Log | Build | FPS ponderado | CPU do recorder/frame | CPU de comandos/frame |
+| Log | Build | Weighted FPS | Recorder CPU/frame | Command CPU/frame |
 | --- | --- | ---: | ---: | ---: |
-| 10 | 4667972 | 41,9265 | 17,5044 ms | 20,6594 ms |
-| 11 | 4667972 | 43,5008 | 16,9639 ms | 18,8275 ms |
-| 12 | 4c452c4 | 42,8514 | 16,4790 ms | 18,5656 ms |
-| 13 | 4c452c4 | 43,6603 | 16,5548 ms | 18,1379 ms |
+| 10 | 4667972 | 41.9265 | 17.5044 ms | 20.6594 ms |
+| 11 | 4667972 | 43.5008 | 16.9639 ms | 18.8275 ms |
+| 12 | 4c452c4 | 42.8514 | 16.4790 ms | 18.5656 ms |
+| 13 | 4c452c4 | 43.6603 | 16.5548 ms | 18.1379 ms |
 
-Percurso e temperatura não são uma repetição controlada. Os resultados não
-demonstram ganho causal de FPS. Os tempos de CPU são relógios de threads;
-esperas host de threads diferentes se sobrepõem e não medem a duração GPU.
+Route and temperature are not a controlled repetition. The results do not
+show a causal FPS gain. The CPU times are thread clocks;
+host waits on different threads overlap and do not measure GPU duration.
 
-O cache completo de descritores de `4c452c4` foi retirado, incluindo snapshots,
-comparações, chaves, contadores e invalidações auxiliares. Os templates compactos
-anteriores, push constants por chamada, reuso de vertex input, readbacks e saves
-foram preservados. Os testes específicos do mecanismo retirado foram revertidos.
+The full descriptor cache from `4c452c4` was removed, including snapshots,
+comparisons, keys, counters and auxiliary invalidations. The earlier compact
+templates, per-call push constants, vertex input reuse, readbacks and saves
+were kept. The tests specific to the removed mechanism were reverted.
 
-## Flatbuf: constatação e limite
+## Flatbuf: finding and limits
 
-`Rasterizer::BindBuffers` copia `stage.FlatUserData()` com `StreamBuffer::Copy`
-sempre que encontra o buffer especial Flatbuf. Mesmo dados iguais recebem outro
-offset, salvo wrap; offsets diferentes são descritores diferentes. O flatbuf
-contém também os registradores e tabelas que `Info::RefreshFlatBuf` atualiza.
-Isso é um obstáculo real ao reuso integral; os logs não separam mudanças de
-payload de mudanças de lifetime do template e não provam a causa de cada miss.
+`Rasterizer::BindBuffers` copies `stage.FlatUserData()` with `StreamBuffer::Copy`
+whenever it finds the special Flatbuf buffer. Even identical data gets another
+offset, except on wrap; different offsets are different descriptors. The flatbuf
+also holds the registers and tables that `Info::RefreshFlatBuf` updates.
+This is a real obstacle to full reuse; the logs do not separate payload changes
+from template lifetime changes and do not prove the cause of each miss.
 
-Não se implementou um cache por endereço nem se ignorou o offset. Um cache de
-conteúdo precisaria provar repetição suficiente e invalidar no wrap, submissão
-ou reuso da região; sem isso acrescentaria outra comparação sem benefício
-demonstrado. O upload continua contendo todos os bytes anteriores.
+No per-address cache was implemented and the offset was not ignored. A content
+cache would need to prove enough repetition and invalidate on wrap, submission
+or region reuse; without that it would add another comparison with no demonstrated
+benefit. The upload still contains all the previous bytes.
 
-## Trabalho removido na seleção de shaders
+## Work removed from shader selection
 
-O cache de fetch shaders já revalidava os bytes do código, mas retornava
-`FetchShaderData` por valor. Seu vetor de atributos era copiado para uma
-`StageSpecialization` temporária em cada consulta. No caminho quente de
-`PipelineCache::GetProgram`, esse objeto era construído e destruído a cada
-estágio de cada draw, independentemente de haver compilação nova.
+The fetch shader cache already revalidated the code bytes, but returned
+`FetchShaderData` by value. Its attribute vector was copied into a temporary
+`StageSpecialization` on every lookup. On the hot path of
+`PipelineCache::GetProgram`, this object was built and destroyed for every
+stage of every draw, whether or not there was a new compilation.
 
-Agora a seleção Bionic mantém um scratch separado por estágio. `Refresh`
-recalcula todos os campos anteriores, mas retém a capacidade dos containers.
-O parser ganhou uma sobrecarga que atribui o resultado no optional existente;
-um hit pode reutilizar a capacidade do vetor, em vez de alocar outro.
-A API por valor continua disponível aos outros consumidores.
+Now Bionic selection keeps a separate scratch per stage. `Refresh`
+recomputes all the previous fields, but keeps the containers' capacity.
+The parser gained an overload that assigns the result into the existing optional;
+a hit can reuse the vector's capacity instead of allocating another.
+The by-value API is still available to the other consumers.
 
-O scratch pertence a `PipelineSelection`, não é compartilhado com o recorder
-ou compiladores. Um miss pode movê-lo para uma compilação/permutação; a próxima
-consulta reconstrói normalmente seu estado movido. Os caminhos de preparação
-com recuperação de faults continuam usando seu objeto temporário anterior.
-Outras plataformas continuam construindo especializações locais em GetProgram.
+The scratch belongs to `PipelineSelection` and is not shared with the recorder
+or compilers. A miss can move it into a compilation/permutation; the next
+lookup rebuilds its moved-from state normally. The preparation paths
+with fault recovery keep using their previous temporary object.
+Other platforms keep building local specializations in GetProgram.
 
-Nenhum resultado de especialização é presumido válido só por endereço ou pelo
-draw anterior: são atualizados Info, RuntimeInfo, bindings, bitset, atributos,
-buffers, imagens, FMASKs, samplers e constantes de tessellation. A validação do
-bytecode e os snapshots dos compiladores continuam ativos.
+No specialization result is assumed valid just by address or from the
+previous draw: Info, RuntimeInfo, bindings, bitset, attributes,
+buffers, images, FMASKs, samplers and tessellation constants are updated. Bytecode
+validation and compiler snapshots stay active.
 
-Além disso, `RefreshGraphicsStages` move o optional local para a seleção,
-retirando uma segunda cópia de seu vetor. A cópia de retorno do GetProgram
-continua existindo; não se afirma que todo o pipeline ficou sem alocações.
+In addition, `RefreshGraphicsStages` moves the local optional into the selection,
+removing a second copy of its vector. The return copy of GetProgram
+still exists; it is not claimed that the whole pipeline became allocation-free.
 
-## Validação e critério para outro APK
+## Validation and criteria for another APK
 
-O teste compila os corpos reais de Refresh, parser e construtor com UBSan.
-Uma referência congelada do construtor de 4667972 compara 10.000 entradas
-variáveis: estágios, tamanhos, validade de recursos, formatos, divisores,
-bindings, tessellation, mudanças de bytecode e recuperação de objeto movido.
-Também exercita thread separada, snapshot de compilador, parser desabilitado,
-redução/aumento do código e ausência/retorno do fetch shader.
+The test builds the real bodies of Refresh, the parser and the constructor with UBSan.
+A frozen reference of the 4667972 constructor compares 10,000 varying
+inputs: stages, sizes, resource validity, formats, divisors,
+bindings, tessellation, bytecode changes and recovery of a moved-from object.
+It also exercises a separate thread, a compiler snapshot, a disabled parser,
+code shrinking/growing and the fetch shader disappearing/returning.
 
-Nos 100.000 hits aquecidos de parser com oito atributos, a API anterior aloca
-100.000 vetores; a sobrecarga com armazenamento retido aloca zero depois do
-aquecimento. Restabelecer um vetor temporário a cada hit faz esse teste falhar.
-O decodificador e os recursos são simulados: o teste valida preservação dos
-resultados e alocações do parser, não custo real de shaders do jogo ou FPS.
-Os small_vectors dos metadados são modelados por vetores no teste sem Boost;
-as contagens anunciadas medem só o std::vector real do fetch shader.
+Across 100,000 warm parser hits with eight attributes, the previous API allocates
+100,000 vectors; the overload with retained storage allocates zero after
+warm-up. Restoring a temporary vector on each hit makes this test fail.
+The decoder and resources are simulated: the test validates preservation of the
+results and the parser's allocations, not the real cost of the game's shaders or FPS.
+The metadata small_vectors are modelled by vectors in the Boost-free test;
+the reported counts only measure the real std::vector of the fetch shader.
 
-Essa correção elimina trabalho identificável de CPU e remove a experiência
-que teve zero cobertura útil. Ainda não comprova que a perda de FPS para o
-Bachata esteja resolvida. Não se gera outro APK apenas com essa prova host:
-fica preparada para uma revisão que justifique novo teste no aparelho.
+This fix removes identifiable CPU work and removes the experiment
+that had zero useful coverage. It does not yet prove that the FPS gap to
+Bachata is solved. No new APK is built just on this host evidence:
+it is ready for a revision that justifies a new test on the device.

@@ -16,12 +16,12 @@ public final class MainActivity extends Activity {
   TextView title=new TextView(this);title.setText("inFAMOUS SECOND SON\nDaedalus Android Fork\nLinux/glibc + FEX — Experimental");title.setTextSize(24);l.addView(title);
   status=new TextView(this);status.setPadding(0,24,0,24);l.addView(status);
   android.content.SharedPreferences prefs=getSharedPreferences("iss",0);
-  TextView settings=new TextView(this);settings.setText("Opções de vídeo e controles");settings.setTextSize(20);settings.setPadding(0,16,0,8);l.addView(settings);
-  CheckBox fps=new CheckBox(this);fps.setText("Mostrar FPS (contador do renderizador)");fps.setChecked(prefs.getBoolean("show_fps",false));
+  TextView settings=new TextView(this);settings.setText("Video and control options");settings.setTextSize(20);settings.setPadding(0,16,0,8);l.addView(settings);
+  CheckBox fps=new CheckBox(this);fps.setText("Show FPS (renderer counter)");fps.setChecked(prefs.getBoolean("show_fps",false));
   fps.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("show_fps",checked).apply());l.addView(fps);
   TextView displayLabel=new TextView(this);displayLabel.setText("Exibição:");l.addView(displayLabel);
   Spinner display=new Spinner(this);
-  String[] displayValues={"16:9 sem cortes (barras laterais)","Fullscreen sem cortes (esticar)","Fullscreen proporcional (cortar bordas)"};
+  String[] displayValues={"16:9 uncropped (side bars)","Fullscreen uncropped (stretch)","Fullscreen proporcional (cortar bordas)"};
   display.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,displayValues));
   String currentMode=prefs.getString("display_mode","fill");
   display.setSelection("fit".equals(currentMode)?0:"crop".equals(currentMode)?2:1);
@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
    }
    public void onNothingSelected(android.widget.AdapterView<?> parent){}
   });l.addView(display);
-  TextView resolutionLabel=new TextView(this);resolutionLabel.setText("Resolução de saída (não altera o patch interno do jogo):");l.addView(resolutionLabel);
+  TextView resolutionLabel=new TextView(this);resolutionLabel.setText("Output resolution (does not change the game's internal patch):");l.addView(resolutionLabel);
   Spinner output=new Spinner(this);String[] outputValues={"1280 × 720 (720p)","1920 × 1080 (1080p)"};
   output.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,outputValues));
   output.setSelection("1280x720".equals(prefs.getString("output_res","1920x1080"))?0:1);
@@ -43,7 +43,7 @@ public final class MainActivity extends Activity {
   });l.addView(output);
   TextView patchLabel=new TextView(this);patchLabel.setText("Patches internos — CUSA00004 01.00");patchLabel.setTextSize(18);patchLabel.setPadding(0,16,0,8);l.addView(patchLabel);
   Spinner resolutionPatch=new Spinner(this);
-  String[] modes={"Original (sem patch)","1280 × 720 interno (720p)","1600 × 900 interno (900p)"};
+  String[] modes={"Original (no patch)","1280 × 720 interno (720p)","1600 × 900 interno (900p)"};
   resolutionPatch.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modes));
   String selected=prefs.getString("internal_res","native");
   resolutionPatch.setSelection("720p".equals(selected)?1:"900p".equals(selected)?2:0);
@@ -53,16 +53,16 @@ public final class MainActivity extends Activity {
    }
    public void onNothingSelected(android.widget.AdapterView<?> parent){}
   });l.addView(resolutionPatch);
-  CheckBox blur=new CheckBox(this);blur.setText("Desativar Motion Blur");
+  CheckBox blur=new CheckBox(this);blur.setText("Disable motion blur");
   blur.setChecked(prefs.getBoolean("patch_motion_blur",false));
   blur.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean("patch_motion_blur",checked).apply());l.addView(blur);
-  CheckBox dof=new CheckBox(this);dof.setText("Desativar Depth of Field");
+  CheckBox dof=new CheckBox(this);dof.setText("Disable depth of field");
   dof.setChecked(prefs.getBoolean("patch_dof",false));
   dof.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean("patch_dof",checked).apply());l.addView(dof);
-  CheckBox depth=new CheckBox(this);depth.setText("Desativar Depth Blur");
+  CheckBox depth=new CheckBox(this);depth.setText("Disable depth blur");
   depth.setChecked(prefs.getBoolean("patch_depth_blur",false));
   depth.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean("patch_depth_blur",checked).apply());l.addView(depth);
-  TextView caveat=new TextView(this);caveat.setText("Os XMLs enviados não possuem patch de sombras. Fullscreen sem corte estica a proporção 16:9 do jogo, sem perder HUD.");l.addView(caveat);
+  TextView caveat=new TextView(this);caveat.setText("The supplied XMLs have no shadow patch. Uncropped fullscreen stretches the game's 16:9 image without losing the HUD.");l.addView(caveat);
   button(l,"Select game folder",this::choose);button(l,"Launch game",this::launch);
   button(l,"Export latest log",()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"iss-android.log"),3));
   TextView help=new TextView(this);help.setText("Use an extracted game with update 1.07 merged into the same folder. Upstream reference: CUSA00223.\n\nGraffiti: L3 + R3 toggles sensor mode; Cross shakes, R2 sprays, left stick aims.\n\nBased on HayatoG/iss_pc, FEX-Emu and shadPS4. Android infrastructure adapted from God of War III — Daedalus Fork, Bloodborne-Android and fexdroid.\n\nNo game files included.");l.addView(help);ScrollView sc=new ScrollView(this);sc.addView(l);setContentView(sc);refresh();
