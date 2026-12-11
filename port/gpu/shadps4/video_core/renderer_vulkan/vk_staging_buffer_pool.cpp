@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 
@@ -42,7 +43,16 @@ u64 RoundAllocationSize(u64 size) {
 StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_} {
     const char* env = std::getenv("TLG_STAGING_KEEP_MB");
-    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : 512) * 1_MB / BLOCK_SIZE;
+    const u64 keep_mb = env ? std::strtoull(env, nullptr, 10) : 512;
+    keep_blocks = keep_mb * 1_MB / BLOCK_SIZE;
+    // tlg: large uploads (over 16 MiB: new areas streaming in) got a freshly allocated buffer
+    // whose pages the kernel populated during the copy (host-copy waits of 90-145 ms in the
+    // stalls of the build 62 stress log). Idle large buffers are now kept warm up to
+    // TLG_STAGING_LARGE_KEEP_MB (default: the ring's keep, 512; RAM saver: 128), and one of
+    // TLG_STAGING_LARGE_PREWARM_MB (default 256 when the keep allows it, 0 = off) is populated
+    // at start-up.
+    const char* large_env = std::getenv("TLG_STAGING_LARGE_KEEP_MB");
+    keep_large_bytes = (large_env ? std::strtoull(large_env, nullptr, 10) : keep_mb) * 1_MB;
     Ring& ring = rings[u32(MemoryType::HostUncached)];
     for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
         auto& block = ring.blocks.emplace_back(Block{
@@ -53,6 +63,26 @@ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& sched
         if (!block.buffer->mapped_data.empty()) {
             std::memset(block.buffer->mapped_data.data(), 0, block.buffer->mapped_data.size());
         }
+    }
+    const char* prewarm_env = std::getenv("TLG_STAGING_LARGE_PREWARM_MB");
+    const u64 prewarm_bytes =
+        (prewarm_env ? std::strtoull(prewarm_env, nullptr, 10) : 256) * 1_MB;
+    if (prewarm_bytes > BLOCK_SIZE && prewarm_bytes <= keep_large_bytes) {
+        auto& large = large_caches[u32(MemoryType::HostUncached)].emplace_back(LargeBuffer{
+            .buffer = std::make_unique<VideoCore::Buffer>(instance, 0, prewarm_bytes,
+                                                          MemoryType::HostUncached,
+                                                          "StagingBufferPool:Dedicated"),
+            .tick = 0,
+            .last_used_frame = frame,
+            .held = false,
+        });
+        if (!large.buffer->mapped_data.empty()) {
+            std::memset(large.buffer->mapped_data.data(), 0, large.buffer->mapped_data.size());
+        }
+        std::printf("Staging: %llu MB upload buffer prepared at start-up, large buffers kept up "
+                    "to %llu MB\n",
+                    static_cast<unsigned long long>(prewarm_bytes >> 20),
+                    static_cast<unsigned long long>(keep_large_bytes >> 20));
     }
 }
 
@@ -127,7 +157,25 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
         best = &entry;
     }
 
+    if (!best && !deferred) {
+        // tlg: a warm buffer of any larger size beats populating a new one; the smallest free
+        // one is taken. Deferred requests stay held for long, so they keep the tight fit.
+        for (LargeBuffer& entry : cache) {
+            const u64 entry_size = entry.buffer->SizeBytes();
+            if (entry.held || entry_size < size ||
+                (best && entry_size >= best->buffer->SizeBytes()) ||
+                !GpuTickComplete(entry.tick, refreshed)) {
+                continue;
+            }
+            best = &entry;
+        }
+    }
+
     if (!best) {
+        if (!deferred) {
+            std::printf("Staging: new %llu MB upload buffer (no warm one free)\n",
+                        static_cast<unsigned long long>(RoundAllocationSize(size) >> 20));
+        }
         best = &cache.emplace_back(LargeBuffer{
             .buffer = std::make_unique<VideoCore::Buffer>(instance, 0, RoundAllocationSize(size),
                                                           type, "StagingBufferPool:Dedicated"),
@@ -230,13 +278,21 @@ void StagingBufferPool::TrimRing(Ring& ring, size_t& remaining_deletions, bool& 
 void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache,
                                   size_t& remaining_deletions, bool& refreshed) {
     if (remaining_deletions == 0) return;
-    std::erase_if(cache, [this, &remaining_deletions, &refreshed](const LargeBuffer& entry) {
-        if (remaining_deletions == 0 || entry.held ||
+    u64 total = 0;
+    for (const LargeBuffer& entry : cache) {
+        total += entry.buffer->SizeBytes();
+    }
+    std::erase_if(cache, [this, &remaining_deletions, &refreshed, &total](const LargeBuffer& entry) {
+        const u64 entry_size = entry.buffer->SizeBytes();
+        // tlg: only what is over the warm keep is trimmed (the largest idle buffers are kept
+        // when the total fits; the scan order is the allocation order).
+        if (remaining_deletions == 0 || entry.held || total <= keep_large_bytes ||
             frame - entry.last_used_frame < LARGE_IDLE_FRAMES ||
             !GpuTickComplete(entry.tick, refreshed)) {
             return false;
         }
         --remaining_deletions;
+        total -= entry_size;
         return true;
     });
 }

@@ -87,6 +87,7 @@ private:
 
     std::array<Ring, NUM_TYPES> rings;
     u64 keep_blocks = 0; ///< tlg: ring blocks never trimmed
+    u64 keep_large_bytes = 0; ///< tlg: idle large upload buffers kept warm up to this total
     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
     u64 frame = 0;
 };
