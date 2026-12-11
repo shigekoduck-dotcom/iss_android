@@ -25,7 +25,7 @@ final class BionicAotPreparation {
   switch(value){
    case "scan": return "Analisando código";
    case "discover": return "Localizando funções";
-   case "compile": return "Compilando AOT ARM64";
+   case "compile": return AppLanguage.text("Compiling AOT ARM64 (once per patch combination)","Compilando AOT ARM64 (uma vez por combinação de patches)");
    case "link": return "Vinculando a biblioteca AOT";
    case "done": return "Finalizando a compilação";
    default: return "Preparando AOT · "+value;
@@ -37,7 +37,7 @@ final class BionicAotPreparation {
   ProcessBuilder builder=new ProcessBuilder("/system/bin/sh",script.getAbsolutePath()).redirectErrorStream(true);
   Map<String,String> env=builder.environment();
   env.put("FXD_FILES",files.getAbsolutePath());env.put("ISS_GAME_DIR",path);
-  env.put("ISS_PATCHES",patches);env.put("ISS_AOT_MODE","prepare");env.put("ISS_AOT_TOKEN",token);
+  env.put("ISS_PATCHES",patches);env.put("ISS_AOT_OPTIMIZED",BionicPerformanceSettings.aotOptimized(activity.getSharedPreferences("iss",0))?"1":"0");env.put("ISS_AOT_MODE","prepare");env.put("ISS_AOT_TOKEN",token);
   env.put("PYTHONUNBUFFERED","1");
   Process process=builder.start();
   String previous="",detail=""; boolean ready=false;
@@ -66,6 +66,7 @@ final class BionicAotPreparation {
      if(line.equals("ISS-AOT patch-image"))label="Preparando a imagem para compilar o AOT";
      if(line.equals("ISS-AOT checking-cache"))label="Verificando o AOT em cache";
      if(line.equals("ISS-AOT cached"))label="AOT em cache verificado";
+     if(line.startsWith("ISS-AOT compiling-new"))label=AppLanguage.text("New patch combination: compiling once, it is cached after this","Nova combinação de patches: compilando uma vez, fica em cache depois");
      if(line.equals("ISS-AOT verifying"))label="Validando a biblioteca ARM64";
      if(line.equals("ISS-AOT loading"))label="Testando o carregamento do AOT";
      if(line.equals("ISS-AOT ready "+token)){ready=true;label="AOT pronto";percent=100;}

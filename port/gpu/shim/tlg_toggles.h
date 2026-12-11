@@ -119,7 +119,7 @@ inline std::atomic<std::uint64_t> gpu_frames{0};
 /// Wall time spent in operations suspected of stalls (ns, all threads).
 inline std::atomic<std::uint64_t> t_resident{0}, t_protect{0}, t_image_create{0}, t_refresh{0},
     t_staging{0}, t_host_wait{0}, t_copy{0}, copy_bytes{0}, t_read_faults{0}, read_faults{0},
-    t_write_faults{0}, t_copy_cpu{0}, copy_sys_us{0}, copy_minflt{0}, t_gc{0}, t_readback_wait{0};
+    t_write_faults{0}, write_faults{0}, t_write_drain{0}, t_copy_cpu{0}, copy_sys_us{0}, copy_minflt{0}, t_gc{0}, t_readback_wait{0};
 /// Diagnostics are collected only with TLG_FRAME_STATS=1.
 inline const bool enabled = [] {
     const char* env = std::getenv("TLG_FRAME_STATS");
@@ -147,6 +147,11 @@ inline std::atomic<std::uint64_t> reduced_draws{0}, scene_draws{0};
 /// for host copies before a submission or fence, and for GPU ticks.
 inline std::atomic<std::uint64_t> sync_recording_ns{0}, host_copies_wait_ns{0}, tick_wait_ns{0},
     copy_threads_wait_ns{0}, host_copy_waits{0};
+/// Wall time guest threads spent blocked in WaitGpuIdle (sceGnmSubmitDone and every submit:
+/// the submission-end drain and the deferred fence writes happen before GpuIdle is signalled),
+/// and how many of those calls actually blocked.
+inline std::atomic<std::uint64_t> submit_idle_wait_ns{0}, submit_idle_blocks{0},
+    submit_idle_calls{0};
 struct WaitTimer {
     std::atomic<std::uint64_t>& total;
     // Avoid two clock_gettime calls plus an atomic for every scheduler wait

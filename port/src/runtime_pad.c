@@ -26,6 +26,20 @@
 #include "iss_menu_state.h"
 #include <sys/stat.h>
 
+/* iss_pc's scripted benchmark routes live in its desktop pad code; Android has none, so the
+ * route clock always reads "no route" (~0u) and there is no benchmark image. */
+volatile uint32_t runtime_route_ms=~0u;
+unsigned char *runtime_bench_image;
+/* iss_pc's in-game keyboard bindings window (tlg_overlay.cpp) calls these. The Android pad has no
+ * keyboard map to rebind, so nothing is bound and nothing changes. libtlggpu.so needs them to
+ * load: without them iss-probe stopped at start (exit 1, "cannot locate symbol"). */
+int runtime_pad_set_key_binds(const char *spec) { (void)spec; return 0; }
+int runtime_pad_key_binding(const char *control, int which, char *out, size_t size) {
+    (void)control; (void)which;
+    if (out && size) *out=0;
+    return -1;
+}
+
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
 #define ERR_INVALID_HANDLE ((int32_t)0x80920003)
 #define ERR_ALREADY_OPENED ((int32_t)0x80920004)
@@ -654,7 +668,9 @@ static uint32_t sample_mouse(PadData *d, bool aiming_can, const bool *k) {
     load_pad_mode();
     if (!was_captured) { m.dx=m.dy=0; was_captured=true; } /* motion from before the game read the pad */
     ++mouse_samples;
-    const MouseStickParams p={in.sensitivity,in.smoothing,in.accel,in.deadzone,in.invert_y};
+    /* iss_pc removed the smoothing/accel/deadzone preferences (d691092); the Android
+     * mouse stick keeps their old defaults. */
+    const MouseStickParams p={in.sensitivity,0.5f,0.0f,0.1f,in.invert_y};
     const uint32_t raw=m.held|m.pressed;
     /* Touchpad mode: the mode key (a keyboard key or a mouse button). */
     bool key_down=false;

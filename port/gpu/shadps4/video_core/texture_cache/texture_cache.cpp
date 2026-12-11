@@ -1,3 +1,4 @@
+#include "tlg_perf_trace.h"
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -43,9 +44,14 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
       tile_manager{instance, scheduler, runtime, buffer_cache.GetStreamBuffer()},
       readback_linear_images{EmulatorSettings.IsReadbackLinearImagesEnabled()} {
 
-    std::printf("GPU: deferred image readback %s (64 copies, 64 MiB pending limit)%s\n",
+    std::printf("GPU: deferred image readback %s (TLG_READBACK_QUEUE_ENTRIES copies, "
+                "TLG_READBACK_QUEUE_MB pending limit; 64/64 by default)%s\n",
                 deferred_readbacks ? "enabled" : "disabled",
                 stale_readbacks ? "; CPU reads use the previous frame's copy" : "");
+    if (gc_batch_downloads) {
+        std::printf("GPU: collector write-backs batched, one GPU wait per collection "
+                    "(TLG_GC_BATCH_DOWNLOAD)\n");
+    }
 
     if(gc_batch_downloads) std::printf("GPU: batched collector write-backs, staging target 64 MiB\n");
     u32 max_samplers = instance.GetMaxSamplerAllocationCount();
@@ -278,11 +284,14 @@ void TextureCache::ProcessDownloadImages() {
     if (Vulkan::WaitDiagnostics::Enabled()) {
         ReportImageCreates();
     }
-    // Avoid waiting for upload workers and taking readback locks when there is no work.
-    const bool report_due = deferred_readbacks && Vulkan::WaitDiagnostics::Enabled() &&
-        std::chrono::steady_clock::now() - readback_report >= std::chrono::seconds(5);
+    // tlg: this runs at every fence (~1200 compute RELEASE_MEMs a frame). With no image queued
+    // and no copy pending there is nothing to record or retire: copies are only queued here, on
+    // the GPU side, so a false has_pending_readbacks stays false until this thread pushes one.
+    // The readback profile still prints when due.
     if (!has_download_images.load(std::memory_order_acquire) &&
-        !has_pending_readbacks.load(std::memory_order_acquire) && !report_due) {
+        !has_pending_readbacks.load(std::memory_order_acquire) &&
+        !(deferred_readbacks && Vulkan::WaitDiagnostics::Enabled() &&
+          std::chrono::steady_clock::now() - readback_report >= std::chrono::seconds(5))) {
         return;
     }
     if (deferred_readbacks) {
@@ -1480,6 +1489,8 @@ void TextureCache::RefreshImage(Image& image) {
     if (False(image.flags & ImageFlagBits::Dirty) || image.info.guest_samples > 1) {
         return;
     }
+    TlgPerf::Span perf_upload{TlgPerf::Kind::WaitBegin, TlgPerf::Kind::WaitEnd,
+                             TlgPerf::Label("image_refresh"), image.perf_generation};
     ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                      ReadbackSource::ImageRefresh);
     TlgStats::Timer timer{TlgStats::t_refresh};
@@ -1560,6 +1571,11 @@ void TextureCache::RefreshImage(Image& image) {
         copy.bufferOffset += offset;
     }
 
+    if (TlgPerf::Enabled()) {
+        TlgPerf::Event e; e.kind = TlgPerf::Kind::ResourceUpload;
+        e.object = TlgPerf::Hash(image.info.guest_address); e.generation = image.perf_generation;
+        e.a = image.info.guest_size; TlgPerf::Emit(e);
+    }
     runtime.UploadImage(&image, buffer, image_copies);
 }
 
@@ -1679,6 +1695,12 @@ bool TextureCache::TouchSamplers(const u64* lru_ids, u32 count, u64 generation) 
 void TextureCache::RegisterImage(ImageId image_id) {
     TlgStats::images_registered.fetch_add(1, std::memory_order_relaxed);
     Image& image = slot_images[image_id];
+    if (TlgPerf::Enabled()) {
+        image.perf_generation = TlgPerf::NextOperation();
+        TlgPerf::Event e; e.kind = TlgPerf::Kind::ResourceCreate;
+        e.object = TlgPerf::Hash(image.info.guest_address); e.generation = image.perf_generation;
+        e.a = image.info.guest_size; TlgPerf::Emit(e);
+    }
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
@@ -1712,7 +1734,14 @@ void TextureCache::RegisterImage(ImageId image_id) {
                 [this, image_id](u64 page) { page_table[page].push_back(image_id); });
 }
 
-void TextureCache::UnregisterImage(ImageId image_id) {
+void TextureCache::UnregisterImage(ImageId image_id,unsigned perf_reason) {
+    if (TlgPerf::Enabled()) {
+        const auto& image = slot_images[image_id];
+        TlgPerf::Event e; e.kind = TlgPerf::Kind::ResourceEvict;
+        e.object = TlgPerf::Hash(image.info.guest_address); e.generation = image.perf_generation;
+        e.a = image.info.guest_size; e.b = perf_reason; // 1 pressure, 2 GC, 0 unknown
+        TlgPerf::Emit(e);
+    }
     Image& image = slot_images[image_id];
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already unregistered image");
@@ -1860,9 +1889,14 @@ void TextureCache::GarbageCollectImages() {
             return env ? std::strtoull(env, nullptr, 10) << 20 : 0;
         }();
         if (instance.IsIntegrated() || forced_budget) {
-            const u64 budget = forced_budget && memory_budget.budget && instance.IsIntegrated()
-                                   ? std::min(forced_budget,memory_budget.budget)
-                                   : forced_budget ? forced_budget : memory_budget.budget;
+            // An integrated GPU keeps following the driver's current budget under a forced one:
+            // the launcher always forces 3500 MB, more than most integrated GPUs are given, and
+            // the collector then aimed above what the driver allowed (#72, #75, #199).
+            u64 budget = forced_budget;
+            if (instance.IsIntegrated()) {
+                const u64 now = instance.GetDeviceMemoryBudgetNow();
+                budget = budget && now ? std::min(budget, now) : (budget ? budget : now);
+            }
             if (budget != 0) {
                 trigger_gc_memory = budget / 10 * 7;
                 pressure_gc_memory = budget / 100 * 85;
@@ -1892,8 +1926,17 @@ void TextureCache::GarbageCollectImages() {
     const bool stable_pressure = total_used_memory >= pressure_gc_memory &&
         total_used_memory < critical_gc_memory && !growing &&
         total_used_memory >= last_image_gc_usage;
+    // Shigeko: back off up to 2 s (was 250 ms). On phones the buffer arenas hold most of the
+    // budget, so evicting textures cannot bring usage under the pressure line; at 250 ms the
+    // collector threw out 300-440 images every 5 s that the game then uploaded again (hitches
+    // in player logs). A growing or critical heap is still serviced at once (above).
+    static const unsigned gc_backoff_cap = [] {
+        const char* env = std::getenv("TLG_GC_BACKOFF_MS");
+        const unsigned long v = env ? std::strtoul(env, nullptr, 10) : 0;
+        return unsigned(v >= 33 && v <= 10000 ? v : 2000);
+    }();
     image_gc_interval_ms = stable_pressure && last_image_gc_evicted
-        ? std::min(image_gc_interval_ms * 2, 250u) : 33u;
+        ? std::min(image_gc_interval_ms * 2, gc_backoff_cap) : 33u;
     const auto evictions_before_scan = gc_evictions;
     last_image_gc_usage = total_used_memory;
     next_image_gc = gc_now + std::chrono::milliseconds(image_gc_interval_ms);
@@ -1911,6 +1954,7 @@ void TextureCache::GarbageCollectImages() {
     struct Eviction {
         ImageId image_id;
         std::optional<PendingDownload> download;
+        unsigned perf_reason;
     };
     boost::container::small_vector<Eviction, 64> evictions;
     u64 evicting_bytes = 0;
@@ -1928,7 +1972,7 @@ void TextureCache::GarbageCollectImages() {
                     download->size);
                 runtime.GetStagingPool().FreeDeferred(download->staging);
             }
-            FreeImage(eviction.image_id);
+            FreeImage(eviction.image_id, eviction.perf_reason);
         }
         evictions.clear();
         evicting_bytes = evicting_downloads = 0;
@@ -1976,7 +2020,7 @@ void TextureCache::GarbageCollectImages() {
         }
         --num_deletions;
         if (gc_batch_downloads) {
-            evictions.push_back(Eviction{image_id, std::nullopt});
+            evictions.push_back(Eviction{image_id, std::nullopt, pressured ? 1U : 2U});
             if (download) {
                 // Recorded now, written back by evict() before FreeImage (see below).
                 evictions.back().download = RecordImageDownload(image_id);
@@ -2000,7 +2044,7 @@ void TextureCache::GarbageCollectImages() {
                 ++gc_downloads;
             }
             ++gc_evictions;
-            FreeImage(image_id);
+            FreeImage(image_id, pressured ? 1U : 2U);
         }
         if (used_memory() < critical_gc_memory) {
             if (aggresive) {
@@ -2034,6 +2078,11 @@ void TextureCache::GarbageCollectImages() {
     if (pressured || gc_downloads != 0) {
         const auto now = std::chrono::steady_clock::now();
         if (now - gc_report_time >= std::chrono::seconds(5)) {
+            if (TlgPerf::Enabled()) {
+                TlgPerf::Event e; e.kind = TlgPerf::Kind::MemoryPressure;
+                e.a = total_used_memory; e.b = pressure_gc_memory; e.generation = critical_gc_memory;
+                TlgPerf::Emit(e);
+            }
             std::printf("Texture cache: memory pressure, %llu of %llu MiB (critical %llu): "
                         "%llu images evicted, %llu written back since the last report\n",
                         (unsigned long long)(total_used_memory >> 20),

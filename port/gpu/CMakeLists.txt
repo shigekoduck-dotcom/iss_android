@@ -4,6 +4,9 @@ cmake_minimum_required(VERSION 3.24)
 project(tlggpu LANGUAGES C CXX)
 option(ISS_ANDROID_GLIBC "Build Linux ARM64 runtime for Android" OFF)
 option(ISS_ANDROID_BIONIC "Build native Android/Bionic AHB present runtime" OFF)
+# Standalone diagnostics tests can be built without the GPU dependency stack:
+# cmake -S port/tests/perf -B <test-build>
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -24,6 +27,16 @@ if (TLG_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT tlg_ipo_ok OUTPUT tlg_ipo_error)
     if (tlg_ipo_ok)
+        # ThinLTO on Android/Bionic (from ducvd89/Bloodborne-Android 2.4.1): full LTO of the GPU
+        # library takes minutes and gigabytes at the link; ThinLTO links in parallel and keeps
+        # most of the gain. ISS_ANDROID_FULL_LTO=ON restores full LTO.
+        option(ISS_ANDROID_FULL_LTO "Full (not thin) LTO on Android" OFF)
+        if (ISS_ANDROID_BIONIC AND NOT ISS_ANDROID_FULL_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            set(CMAKE_C_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_C_LINK_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_LINK_OPTIONS_IPO -flto=thin)
+        endif()
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     else()
         if (ISS_ANDROID_BIONIC)
@@ -225,10 +238,15 @@ else()
     set(TLGGPU_KIND SHARED)
 endif()
 add_library(tlggpu ${TLGGPU_KIND} ${VIDEO_CORE} ${RECOMPILER} ${COMMON} ${SHIM_SOURCES}
+    ../src/trophy_store.cpp
     shadps4/core/libraries/gnmdriver/gnmdriver.cpp
     shadps4/core/libraries/videoout/driver.cpp shadps4/core/libraries/videoout/video_out.cpp
     shadps4/core/libraries/kernel/equeue.cpp ${AVPLAYER}
     shadps4/core/libraries/videodec/video_utils.cpp)
+# Identify diagnostic captures without exposing a build directory.
+include(cmake/PerfBuildRevision.cmake)
+tlg_perf_build_revision("${CMAKE_CURRENT_SOURCE_DIR}" TLG_TRACE_REV)
+target_compile_definitions(tlggpu PRIVATE TLG_PERF_BUILD_ID="${TLG_TRACE_REV}")
 add_dependencies(tlggpu host_shaders)
 # In-game settings menu: Dear ImGui (third_party/imgui, MIT) with its Vulkan backend, and an
 # embedded Cyrillic font (third_party/fonts).
@@ -236,6 +254,9 @@ target_sources(tlggpu PRIVATE third_party/imgui/imgui.cpp third_party/imgui/imgu
     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
     third_party/imgui/backends/imgui_impl_vulkan.cpp)
 target_include_directories(tlggpu PRIVATE third_party/imgui third_party/imgui/backends)
+target_include_directories(tlggpu PRIVATE ../gpu_v2/compat)
+set_property(SOURCE shim/tlg_power_art.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "TLG_POWER_WHEEL_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/shim/assets/power-wheel.png\"")
 target_compile_definitions(tlggpu PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES
     TLG_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf")
 set_source_files_properties(shim/tlg_overlay.cpp PROPERTIES
@@ -309,10 +330,10 @@ if (WIN32)
     target_compile_options(pad-map-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
     target_include_directories(pad-map-test PRIVATE .. ../src)
     target_link_libraries(pad-map-test PRIVATE PkgConfig::SDL3 bcrypt -pthread)
-    add_executable(mouse-stick-test EXCLUDE_FROM_ALL ../tests/test_mouse_stick.c)
-    set_target_properties(mouse-stick-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
-    target_compile_options(mouse-stick-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-    target_include_directories(mouse-stick-test PRIVATE .. ../src)
+    add_executable(mouse-shake-test EXCLUDE_FROM_ALL ../tests/test_mouse_shake.c)
+    set_target_properties(mouse-shake-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+    target_compile_options(mouse-shake-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+    target_include_directories(mouse-shake-test PRIVATE .. ../src)
     add_executable(audio-downmix-test EXCLUDE_FROM_ALL ../tests/test_audio_downmix.c ../src/compat_win.c)
     set_target_properties(audio-downmix-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
     target_compile_options(audio-downmix-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
@@ -506,7 +527,7 @@ add_executable(upscaler-support-test EXCLUDE_FROM_ALL ../tests/test_upscaler_sup
 target_include_directories(upscaler-support-test PRIVATE shim)
 target_compile_options(upscaler-support-test PRIVATE -UNDEBUG)
 add_executable(orb-multiplier-test EXCLUDE_FROM_ALL ../tests/test_orb_multiplier.cpp
-    shim/tlg_orbs.cpp shim/tlg_settings.cpp shim/tlg_view.cpp)
+    shim/tlg_orbs.cpp shim/tlg_settings.cpp shim/tlg_view.cpp shim/tlg_adpf.cpp)
 target_include_directories(orb-multiplier-test PRIVATE shim)
 target_compile_options(orb-multiplier-test PRIVATE -UNDEBUG)
 add_executable(stat-multipliers-test EXCLUDE_FROM_ALL ../tests/test_stat_multipliers.cpp
@@ -520,6 +541,11 @@ target_compile_options(perf-overlay-test PRIVATE -UNDEBUG)
 add_executable(cheat-hooks-test EXCLUDE_FROM_ALL ../tests/test_cheat_hooks.cpp)
 target_compile_options(cheat-hooks-test PRIVATE -UNDEBUG)
 add_executable(readback-queue-test EXCLUDE_FROM_ALL ../tests/test_readback_queue.cpp)
+
+# RX580 opt-in image-barrier coalescing, using Vulkan-Hpp without a GPU/driver.
+add_executable(barrier-merge-test EXCLUDE_FROM_ALL ../tests/test_barrier_merge.cpp)
+target_include_directories(barrier-merge-test PRIVATE shadps4 third_party/vulkan-headers/include)
+target_compile_options(barrier-merge-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(readback-queue-test PRIVATE shadps4)
 target_compile_options(readback-queue-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_executable(wait-diagnostics-test EXCLUDE_FROM_ALL ../tests/test_wait_diagnostics.cpp)
@@ -551,7 +577,7 @@ if(NOT (ANDROID AND ISS_ANDROID_BIONIC))
     target_link_libraries(fsr4-bench PRIVATE ffx-vulkan::fsr4-v07-vulkan ffx-vulkan::fsr4-v07-assets Vulkan::Vulkan)
 endif()
 
-add_executable(cheat-hook-test ../tests/test_cheat_hook.cpp)
+add_executable(cheat-hook-test EXCLUDE_FROM_ALL ../tests/test_cheat_hook.cpp)
 target_compile_options(cheat-hook-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
 if(ANDROID AND ISS_ANDROID_BIONIC)
@@ -567,3 +593,16 @@ endif()
 if(ANDROID AND ISS_ANDROID_BIONIC)
  target_include_directories(tlggpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/android/lsfg)
 endif()
+# Automatic quality governor, and the temporal upscaling hooks of the game side (the second one runs the
+# stubs on the host; the checks against the real eboot need ISS_TEST_EBOOT and are skipped without it).
+add_executable(quality-governor-test EXCLUDE_FROM_ALL ../tests/test_quality_governor.cpp)
+target_compile_options(quality-governor-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_executable(iss-temporal-hook-test EXCLUDE_FROM_ALL ../tests/test_iss_temporal_hook.cpp)
+target_compile_options(iss-temporal-hook-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
+# PR #574 preservation regression, actual menu Load/Save; no game/GPU execution.
+add_executable(settings-preservation-test EXCLUDE_FROM_ALL
+    ../tests/test_pr574_settings_save.cpp shim/tlg_settings.cpp)
+target_compile_features(settings-preservation-test PRIVATE cxx_std_20)
+target_include_directories(settings-preservation-test PRIVATE shim shadps4
+    third_party/gcn/include third_party/magic_enum/include)

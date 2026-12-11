@@ -9,6 +9,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdlib>
 
 #include "common/assert.h"
 #include "common/types.h"
@@ -19,10 +20,17 @@ namespace Vulkan {
 
 class ConstantRing {
 public:
-    static constexpr u64 Capacity = 32ull << 20;
+    /// 32 MiB; TLG_CONSTANT_RING_MB another size (Android RAM saver: 16, as Bloodborne Android
+    /// bc84594: the ring is reused only once the GPU has passed it).
+    static u64 CapacityFor() {
+        const char* env = std::getenv("TLG_CONSTANT_RING_MB");
+        const u64 mb = env ? std::strtoull(env, nullptr, 10) : 0;
+        return (mb >= 8 && mb <= 256 ? mb : 32ull) << 20;
+    }
+    const u64 Capacity;
 
     ConstantRing(const Instance& instance, Scheduler& scheduler_)
-        : scheduler{scheduler_},
+        : Capacity{CapacityFor()}, scheduler{scheduler_},
           buffer{instance, 0, Capacity, VideoCore::MemoryType::Stream, "tlg constant ring"} {
         ASSERT(!buffer.mapped_data.empty());
     }

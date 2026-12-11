@@ -1,3 +1,4 @@
+#include "tlg_perf_trace.h"
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -16,6 +17,7 @@
 #endif
 #include "common/backports.h"
 #include "common/assert.h"
+#include "tlg_adpf.h"
 #include "tlg_toggles.h"
 #include "tlg_freeze.h"
 #include "tlg_settings.h"
@@ -47,9 +49,80 @@ extern std::atomic<u32> g_tlg_compiles;
 extern std::atomic<u64> g_tlg_capture_ns, g_tlg_async_ns, g_tlg_compile_wait_ns;
 extern std::atomic<u64> g_tlg_snapshot_ns, g_tlg_guest_wait_ns;
 extern std::atomic<u32> g_tlg_pending_draws;
+extern std::atomic<u64> g_tlg_frames_ahead_wait_ns, g_tlg_free_frame_wait_ns;
+extern std::atomic<u64> g_tlg_present_lock_wait_ns;
+extern std::atomic<int> g_tlg_recorder_cpu_clock;
+extern std::atomic<u32> g_tlg_recorder_cpu_tid;
+extern std::atomic<u64> g_tlg_recorder_spin_ns;
 } // namespace Vulkan
 
 namespace Libraries::VideoOut {
+namespace {
+/// tlg: frame stats of the flip path: the time from a guest flip request being queued to the
+/// present thread taking it up. The timestamp belongs to the request that found the queue
+/// empty (a single flip in flight, the common case).
+std::atomic<u64> flip_request_ns{0};
+std::atomic<u64> flip_queue_wait_ns{0};
+std::atomic<u64> flip_queue_samples{0};
+
+u64 NowNs() {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
+}
+
+/// tlg: CPU time of another thread, for the frame stats. Linux: the clock id the thread
+/// registered (pthread_getcpuclockid), as the GPU command thread does. Windows: user + kernel
+/// time through a handle opened once (GetThreadTimes has no clock id). 0 when unknown.
+#ifndef _WIN32
+u64 HelperThreadCpuNs(int clock, u32) {
+    if (clock == -1) {
+        return 0;
+    }
+    timespec ts{};
+    if (clock_gettime(static_cast<clockid_t>(clock), &ts) != 0) {
+        return 0;
+    }
+    return static_cast<u64>(ts.tv_sec) * 1000000000ull + static_cast<u64>(ts.tv_nsec);
+}
+#else
+u64 HelperThreadCpuNs(int, u32 tid) {
+    if (!tid) {
+        return 0;
+    }
+    static u32 slot_tids[4]{};
+    static HANDLE slot_handles[4]{};
+    HANDLE handle = nullptr;
+    for (u32 i = 0; i < 4; ++i) {
+        if (slot_tids[i] == tid) {
+            handle = slot_handles[i];
+            break;
+        }
+    }
+    if (!handle) {
+        for (u32 i = 0; i < 4; ++i) {
+            if (slot_tids[i] == 0) {
+                slot_tids[i] = tid;
+                slot_handles[i] = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+                handle = slot_handles[i];
+                break;
+            }
+        }
+    }
+    if (!handle) {
+        return 0;
+    }
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(handle, &created, &exited, &kernel, &user)) {
+        return 0;
+    }
+    const auto ns = [](const FILETIME& t) {
+        return ((static_cast<u64>(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 100;
+    };
+    return ns(kernel) + ns(user);
+}
+#endif
+} // namespace
 
 constexpr static bool Is32BppPixelFormat(PixelFormat format) {
     switch (format) {
@@ -327,6 +400,16 @@ void VideoOutDriver::Flip(const Request& req) {
 
     // tlg: TLG_FRAME_STATS=1 prints flip rate and frame time spread every 5 seconds.
     static const bool frame_stats = EmulatorSettingsImpl::Flag("TLG_FRAME_STATS", false);
+    if (TlgPerf::FramesEnabled()) {
+        using Clock = std::chrono::steady_clock;
+        static auto last_trace = Clock::time_point{};
+        static std::uint64_t trace_frame = 0;
+        const auto now = Clock::now();
+        const auto interval = last_trace == Clock::time_point{} ? 0 :
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_trace).count();
+        last_trace = now;
+        TlgPerf::FramePresented(++trace_frame, interval);
+    }
     if (frame_stats) {
         using Clock = std::chrono::steady_clock;
         static Clock::time_point window_start = Clock::now(), last = window_start;
@@ -347,9 +430,11 @@ void VideoOutDriver::Flip(const Request& req) {
         static u64 last_copy_cpu, last_copy_sys, last_copy_flt;
         const u64 copy_cpu = TlgStats::t_copy_cpu.load(), copy_sys = TlgStats::copy_sys_us.load(),
                   copy_flt = TlgStats::copy_minflt.load();
-        static u64 last_proc_flt, last_copy_ns, last_copy_bytes, last_rf, last_trf, last_twf;
+        static u64 last_proc_flt, last_copy_ns, last_copy_bytes, last_rf, last_trf, last_twf,
+            last_wf, last_twd;
         const u64 rf = TlgStats::read_faults.load(), trf = TlgStats::t_read_faults.load(),
-                  twf = TlgStats::t_write_faults.load();
+                  twf = TlgStats::t_write_faults.load(), wf = TlgStats::write_faults.load(),
+                  twd = TlgStats::t_write_drain.load();
         // tlg: every frame over 40 ms after the first, at most 10 per 5 s window.
         static bool primed = false;
         static u32 stalls_shown = 0;
@@ -373,10 +458,14 @@ void VideoOutDriver::Flip(const Request& req) {
         }
         std::copy(std::begin(wait_now), std::end(wait_now), std::begin(last_wait));
         if (stall) {
-            std::printf("       fault handlers: %llu read faults %.1f ms, write faults %.1f ms\n",
+            std::printf("       fault handlers: %llu read faults %.1f ms, %llu write faults %.1f ms "
+                        "(of which waiting for queued draws %.1f ms)\n",
                         static_cast<unsigned long long>(rf - last_rf), (trf - last_trf) / 1e6,
-                        (twf - last_twf) / 1e6);
+                        static_cast<unsigned long long>(wf - last_wf), (twf - last_twf) / 1e6,
+                        (twd - last_twd) / 1e6);
         }
+        last_wf = wf;
+        last_twd = twd;
         last_rf = rf;
         last_trf = trf;
         last_twf = twf;
@@ -515,6 +604,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         "%.0f write faults/s, %lld hot pages; GPU thread %.2f us/draw, "
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%; "
+                        "guest blocked in submit-done %.1f%% (%.0f/frame of %.0f calls); "
                         "reduced-size draws %.0f/frame of %.0f in the scene\n",
                         frames / window, worst_ms,
 #ifdef ISS_ANDROID_BIONIC
@@ -534,6 +624,9 @@ void VideoOutDriver::Flip(const Request& req) {
                         frames ? double(TlgStats::host_copy_waits.exchange(0)) / frames : 0.0,
                         TlgStats::copy_threads_wait_ns.exchange(0) / (window * 1e7),
                         TlgStats::tick_wait_ns.exchange(0) / (window * 1e7),
+                        TlgStats::submit_idle_wait_ns.exchange(0) / (window * 1e7),
+                        frames ? double(TlgStats::submit_idle_blocks.exchange(0)) / frames : 0.0,
+                        frames ? double(TlgStats::submit_idle_calls.exchange(0)) / frames : 0.0,
                         frames ? double(TlgStats::reduced_draws.exchange(0)) / frames : 0.0,
                         frames ? double(TlgStats::scene_draws.exchange(0)) / frames : 0.0);
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
@@ -557,6 +650,35 @@ void VideoOutDriver::Flip(const Request& req) {
                             median, std::sqrt(std::max(0.0, sq / intervals.size() - mean * mean)),
                             sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], spikes);
             }
+            // tlg: the waits that pace the frame (below the GPU thread's own, reported above)
+            // and the helper threads' CPU time, over the same window. The helper spin is idle
+            // CPU: stage B and the recorder pause up to TLG_PIPE_SPIN_US for the next packet.
+            const double frames_ahead_ms = Vulkan::g_tlg_frames_ahead_wait_ns.exchange(0) / 1e6;
+            const double free_frame_ms = Vulkan::g_tlg_free_frame_wait_ns.exchange(0) / 1e6;
+            const double present_lock_ms = Vulkan::g_tlg_present_lock_wait_ns.exchange(0) / 1e6;
+            const u64 flip_samples = flip_queue_samples.exchange(0);
+            const double flip_queue_ms =
+                flip_samples ? flip_queue_wait_ns.exchange(0) / 1e6 / double(flip_samples) : 0.0;
+            static u64 window_subs = 0, last_drawrec_cpu = 0, last_vkrec_cpu = 0;
+            const u64 all_subs = TlgStats::submissions.load();
+            const double subs_per_frame = frames ? double(all_subs - window_subs) / frames : 0.0;
+            window_subs = all_subs;
+            auto& rasterizer = presenter->GetRasterizer();
+            const u64 drawrec_cpu =
+                HelperThreadCpuNs(rasterizer.DrawPipeCpuClock(), rasterizer.DrawPipeCpuThreadId());
+            const u64 vkrec_cpu = HelperThreadCpuNs(Vulkan::g_tlg_recorder_cpu_clock.load(),
+                                                    Vulkan::g_tlg_recorder_cpu_tid.load());
+            std::printf("Frame waits: GPU frames %.1f ms, free frame %.1f ms, present lock "
+                        "%.1f ms, flip queue %.2f ms over %llu flips; %.1f submissions/frame; "
+                        "helper CPU: draw recording %.1f ms, Vulkan recorder %.1f ms (spin "
+                        "%.1f ms)\n",
+                        frames_ahead_ms, free_frame_ms, present_lock_ms, flip_queue_ms,
+                        static_cast<unsigned long long>(flip_samples), subs_per_frame,
+                        drawrec_cpu > last_drawrec_cpu ? (drawrec_cpu - last_drawrec_cpu) / 1e6 : 0.0,
+                        vkrec_cpu > last_vkrec_cpu ? (vkrec_cpu - last_vkrec_cpu) / 1e6 : 0.0,
+                        Vulkan::g_tlg_recorder_spin_ns.exchange(0) / 1e6);
+            last_drawrec_cpu = drawrec_cpu;
+            last_vkrec_cpu = vkrec_cpu;
             intervals.clear();
             window_start = now;
             frames = 0;
@@ -647,6 +769,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
+    TlgAdpf::FrameSubmitted(); // tlg: CPU work of this frame to the performance hint session
     // tlg: frame boundaries of TLG_FRAME_RECORD_TRIGGER, in stream order on the GPU thread.
     Vulkan::FrameRecord::OnFlip(index >= 0 ? port->buffer_slots[index].address_left : 0,
                                 std::this_thread::get_id() ==
@@ -670,6 +793,10 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .index = index,
             .eop = is_eop,
         });
+        if (requests.size() == 1) {
+            // tlg: flip latency starts here (frame stats).
+            flip_request_ns.store(NowNs(), std::memory_order_relaxed);
+        }
     }
     request_cv.notify_one();
 }
@@ -702,6 +829,18 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     auto frame_period = frame_limit ? std::chrono::nanoseconds(1000000000 / frame_limit)
                                     : std::chrono::nanoseconds(0);
     auto next_flip = std::chrono::steady_clock::now();
+    // tlg (from Bloodborne Android f83266e): a late flip moves the slots instead of letting the
+    // next frame catch up early, which made a saw in the frame time at 30 FPS.
+    // TLG_PACE_CATCHUP=1 restores the catch-up slots.
+    static const bool catch_up = [] {
+        const char* env = std::getenv("TLG_PACE_CATCHUP");
+        return env && env[0] == '1';
+    }();
+    const auto next_slot = [&](std::chrono::steady_clock::time_point slot,
+                               std::chrono::steady_clock::time_point at) {
+        return catch_up ? std::max(slot + frame_period, at - frame_period)
+                        : std::max(slot, at) + frame_period;
+    };
     std::printf("VideoOut: vblank %u Hz, frame limit %u FPS\n",
                 EmulatorSettings.GetVblankFrequency(), frame_limit);
 
@@ -709,6 +848,12 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         std::scoped_lock lk{mutex};
         if (!requests.empty()) {
             const auto request = requests.front();
+            if (requests.size() == 1) {
+                // tlg: how long the flip waited for its presentation slot (frame stats).
+                const u64 queued = flip_request_ns.load(std::memory_order_relaxed);
+                flip_queue_wait_ns.fetch_add(NowNs() - queued, std::memory_order_relaxed);
+                flip_queue_samples.fetch_add(1, std::memory_order_relaxed);
+            }
             requests.pop();
             return request;
         }
@@ -754,7 +899,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         if (flip_slot && vblank_status.count % (main_port.flip_rate + 1) == 0) {
             const auto request = receive_request();
             if (request && frame_limit) {
-                next_flip = std::max(next_flip + frame_period, now - frame_period);
+                next_flip = next_slot(next_flip, now);
             }
             if (!request) {
                 if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
@@ -816,7 +961,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             const auto now = std::chrono::steady_clock::now();
             const auto request = receive_request();
             if (request) {
-                next_flip = std::max(next_flip + frame_period, now - frame_period);
+                next_flip = next_slot(next_flip, now);
                 Flip(request);
                 FRAME_END;
             }

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
+# Players' names work too (the README says ISS_LTO=OFF): ISS_LTO/ISS_PGO set TLG_LTO/TLG_PGO.
+[[ -n ${ISS_LTO:-} && -z ${TLG_LTO:-} ]] && export TLG_LTO=$ISS_LTO
+[[ -n ${ISS_PGO:-} && -z ${TLG_PGO:-} ]] && export TLG_PGO=$ISS_PGO
 # The commit the probe logs on its first line (CI: GITHUB_SHA; local: git, plus "+dirty").
 if [[ -z ${TLG_BUILD_COMMIT:-} ]]; then
     TLG_BUILD_COMMIT=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}
@@ -36,6 +39,18 @@ MINGW*|MSYS*)
     fi
     cp out/gpu/tlg-probe.exe out/gpu/tlg-gpu-capabilities.exe out/gpu/tlg-play.exe out/
     echo "Built $PWD/out/tlg-probe.exe"
+    # TLG_RENDERER_V2=1: renderer v2 (gpu_v2/README.md), linked into out/tlg-probe-v2.exe.
+    if [[ ${TLG_RENDERER_V2:-${ISS_RENDERER_V2:-}} == 1 ]]; then
+        cmake -S gpu_v2 -B out/gpu_v2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ >/dev/null
+        if ! ninja -C out/gpu_v2 tlg-probe-v2 > out/gpu_v2-build.log 2>&1; then
+            grep -nE 'error:|FAILED:|undefined reference|fatal error' out/gpu_v2-build.log | grep -v -- '-Werror' | head -40 >&2
+            grep -v '^\[' out/gpu_v2-build.log | tail -60 >&2
+            echo 'Renderer v2 build failed (full log: out/gpu_v2-build.log)' >&2; exit 1
+        fi
+        cp out/gpu_v2/tlg-probe-v2.exe out/
+        echo "Built $PWD/out/tlg-probe-v2.exe (renderer v2)"
+    fi
     exit 0
     ;;
 esac
@@ -62,6 +77,19 @@ if ! pkg-config --exists freetype2 && [[ -d ../../tools/freetype-devel/pkgconfig
 fi
 read -r -a includes <<< "$(pkg-config --cflags vulkan sdl3 libavcodec libavutil libswscale freetype2)"
 read -r -a libraries <<< "$(pkg-config --libs vulkan sdl3 libavcodec libavutil libswscale freetype2)"
+# Optional Bluetooth controller speaker codecs, shared by both renderer probes.
+if pkg-config --exists opus; then
+    read -r -a opus_cflags <<< "$(pkg-config --cflags opus)"
+    read -r -a opus_libraries <<< "$(pkg-config --libs opus)"
+    includes+=(-DISS_HAVE_OPUS "-I$(pkg-config --variable=includedir opus)" "${opus_cflags[@]}")
+    libraries+=("${opus_libraries[@]}")
+fi
+if pkg-config --exists sbc; then
+    read -r -a sbc_cflags <<< "$(pkg-config --cflags sbc)"
+    read -r -a sbc_libraries <<< "$(pkg-config --libs sbc)"
+    includes+=(-DISS_DS4_BLUETOOTH "${sbc_cflags[@]}")
+    libraries+=("${sbc_libraries[@]}")
+fi
 # GPU library (shadPS4 video core + drivers), built by CMake into out/gpu/libtlggpu.so.
 # TLG_PGO: generate (instrumented build that writes pgo/ while the game runs), use, off.
 # Default: use the profile in pgo/ when there is one. TLG_LTO=OFF disables link-time optimization.
@@ -100,29 +128,58 @@ if [[ ! -f out/libatrac9.a || -n $(find third_party/LibAtrac9/C/src -newer out/l
 fi
 # isa_emulate runs inside guest code: no XMM/YMM.
 "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -mgeneral-regs-only -c src/isa_emulate.c -o out/isa_emulate.o
-"$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -no-pie -DTLG_BUILD_COMMIT="\"$TLG_BUILD_COMMIT\"" "${includes[@]}" -I. -Isrc src/probe.c "${runtime[@]}" src/cpu_check.c src/vulkan_smoke.c out/isa_emulate.o src/isa_rewrite.c out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/tlg-probe
-echo "Built $PWD/out/tlg-probe"
-# GPU check for run.sh (live_resolution=auto): links only the Vulkan loader.
-"$CC" -std=c11 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tools/gpu_capabilities.c "${libraries[@]}" -o out/tlg-gpu-capabilities
-if [[ ${1:-} == --test ]]; then
+# --test builds everything, then the unit tests; --test-only reuses the GPU library in out/ and
+# builds and runs only the tests (CI, after the Build step with the same TLG_LTO/TLG_PGO).
+if [[ ${1:-} != --test-only ]]; then
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -no-pie -DTLG_BUILD_COMMIT="\"$TLG_BUILD_COMMIT\"" "${includes[@]}" -I. -Isrc src/probe.c "${runtime[@]}" src/cpu_check.c src/vulkan_smoke.c out/isa_emulate.o src/isa_rewrite.c out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/tlg-probe
+    echo "Built $PWD/out/tlg-probe"
+    # TLG_RENDERER_V2=1 (ISS_RENDERER_V2): also renderer v2 (gpu_v2/README.md) and
+    # the probe that uses it, out/tlg-probe-v2 (TLG_PROBE=tlg-probe-v2 runs it). Needs clang.
+    if [[ ${TLG_RENDERER_V2:-${ISS_RENDERER_V2:-}} == 1 ]]; then
+        cmake -S gpu_v2 -B out/gpu_v2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang >/dev/null
+        if ! ninja -k 0 -C out/gpu_v2 issgpu > out/gpu_v2-build.log 2>&1; then
+            grep -nE 'error:|FAILED:|undefined reference|fatal error' out/gpu_v2-build.log | grep -v -- '-Werror' | head -40 >&2
+            grep -v '^\[' out/gpu_v2-build.log | tail -40 >&2
+            echo 'Renderer v2 build failed (full log: out/gpu_v2-build.log)' >&2; exit 1
+        fi
+        cs=(-Lout/gpu_v2 -lissgpu -Wl,-rpath,'$ORIGIN/gpu_v2' -Wl,-rpath,"$PWD/out/gpu_v2" -rdynamic)
+        "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -no-pie -DTLG_BUILD_COMMIT="\"$TLG_BUILD_COMMIT\"" "${includes[@]}" -I. -Isrc src/probe.c "${runtime[@]}" src/cpu_check.c src/vulkan_smoke.c out/isa_emulate.o src/isa_rewrite.c out/libatrac9.a -lm "${cs[@]}" "${libraries[@]}" -o out/tlg-probe-v2
+        echo "Built $PWD/out/tlg-probe-v2 (renderer v2)"
+    fi
+    # GPU check for run.sh (live_resolution=auto): links only the Vulkan loader.
+    "$CC" -std=c11 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tools/gpu_capabilities.c "${libraries[@]}" -o out/tlg-gpu-capabilities
+fi
+if [[ ${1:-} == --test || ${1:-} == --test-only ]]; then
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_pad.c "${libraries[@]}" -lm -o out/pad-test
     out/pad-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_pad_map.c "${libraries[@]}" -lm -o out/pad-map-test
     out/pad-map-test
-    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror tests/test_mouse_stick.c -lm -o out/mouse-stick-test
-    out/mouse-stick-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG tests/test_mouse_shake.c -lm -o out/mouse-shake-test
+    out/mouse-shake-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG tests/test_mouse_touch.c -Isrc -lm -o out/mouse-touch-test
     out/mouse-touch-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG tests/test_rumble_gate.c -Isrc -o out/rumble-gate-test
+    out/rumble-gate-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG tests/test_dualsense_bt_speaker.c -Isrc -lm -o out/dualsense-bt-speaker-test
+    out/dualsense-bt-speaker-test
+    if pkg-config --exists opus; then
+        "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG tests/test_dualsense_bt_opus.c -Isrc "-I$(pkg-config --variable=includedir opus)" $(pkg-config --cflags --libs opus) -lm -o out/dualsense-bt-opus-test
+        out/dualsense-bt-opus-test
+    fi
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -UNDEBUG -pthread "${includes[@]}" -I. -Isrc tests/test_mouse_pad.c "${libraries[@]}" -lm -o out/mouse-pad-test
     out/mouse-pad-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_runtime.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/runtime-test
     out/runtime-test
-    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_file_mods.c -o out/file-mods-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_file_mods.c -o out/file-mods-test
     out/file-mods-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_sema.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/sema-test
     out/sema-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -Isrc tests/test_rwlock_rp.c -o out/rwlock-rp-test
     out/rwlock-rp-test
+    # Flexible-memory mapping splits keep their backing offsets (runtime_memory.c compiled into the test).
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_flex_split.c -o out/flex-split-test
+    out/flex-split-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_freeze.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/freeze-test
     out/freeze-test
     "$CC" -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -I. -Isrc tests/test_content.c src/runtime_content.c -o out/content-test

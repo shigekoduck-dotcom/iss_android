@@ -10,7 +10,7 @@ import java.util.regex.*;
 
 /** orbis-pkg-util, installed directly into the selected local directory. */
 final class BionicPkgInstaller {
- static final int BASE=20, UPDATE=21, DESTINATION=22;
+ static final int BASE=40, UPDATE=41, DESTINATION=42; // not 20: BionicMainActivity.GAME_REQUEST is 20 and takes that result first
  interface State {void set(boolean busy,String message);}
  private final Activity activity;private final State state;
  private Uri selected;private boolean update;private volatile boolean running;

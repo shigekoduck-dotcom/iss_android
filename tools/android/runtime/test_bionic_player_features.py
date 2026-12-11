@@ -71,7 +71,7 @@ int main(){
 #include <cassert>
 #include <algorithm>
 int main(){
- for(int fps: {30,60,120,240})for(int divider: {0,1,2}){
+ for(int fps: {30,40,45,60,120,240})for(int divider: {0,1,2}){
   int hz=IssFramePacing::VblankHz(fps,divider);
   assert(hz>=60);
   // Requests gated by the original game's flip divider must still reach the UI ceiling.
@@ -81,6 +81,28 @@ int main(){
  assert(IssFramePacing::VblankHz(120,1)==240);
  assert(IssFramePacing::VblankHz(240,1)==480);
  assert(IssFramePacing::VblankHz(999,0)==60);
+ assert(IssFramePacing::VblankHz(40,0)==80);
+ assert(IssFramePacing::VblankHz(45,0)==90);
+ assert(IssFramePacing::VblankHz(30,0)==60);
+ assert(IssFramePacing::VblankHz(60,0)==60);
+}
+'''
+        self.compile_run(source,['c++','-std=c++17','-I'+str(ROOT/'port/gpu/shim')])
+    def test_submit_when_idle_decisions(self):
+        source=r'''#include "iss_submit_when_idle.h"
+#include <cassert>
+using namespace iss::submit_when_idle;
+int main(){
+ const Config off{0,20000},on{250000,20000};
+ assert(!ShouldPoll(off,10000000,0,0,true));
+ assert(!ShouldPoll(on,1249999,1000000,0,true));
+ assert(ShouldPoll(on,1250000,1000000,0,true));
+ assert(!ShouldPoll(on,2000000,1000000,0,false));
+ assert(!ShouldPoll(on,2000000,1000000,1990000,true));
+ unsigned long long done=0;auto is_free=[&](unsigned long long t){return t<=done;};
+ assert(!RanDry(1,0,is_free));
+ done=4;assert(RanDry(5,4,is_free));
+ done=3;assert(!RanDry(5,4,is_free));
 }
 '''
         self.compile_run(source,['c++','-std=c++17','-I'+str(ROOT/'port/gpu/shim')])

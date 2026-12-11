@@ -25,7 +25,7 @@ final class BionicPlayerMenu {
   scrim=new View(a);scrim.setBackgroundColor(0x88000000);scrim.setVisibility(View.GONE);scrim.setOnClickListener(v->close());root.addView(scrim,new FrameLayout.LayoutParams(-1,-1));
   panel=new LinearLayout(a);panel.setOrientation(1);panel.setElevation(dp(16));panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff291116,0xff12090c}));panel.setVisibility(View.GONE);
   ScrollView scroll=new ScrollView(a);items=new LinearLayout(a);items.setOrientation(1);items.setPadding(dp(20),dp(22),dp(18),dp(18));scroll.addView(items);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-  TextView footer=text("inFAMOUS SECOND SON\nDaedalus 0.2 · Android Bionic",12,0xff8e939c);footer.setPadding(dp(22),dp(10),dp(16),dp(18));panel.addView(footer);
+  TextView footer=text("inFAMOUS SECOND SON\nShigeko 0.1 · Android Bionic",12,0xff8e939c);footer.setPadding(dp(22),dp(10),dp(16),dp(18));panel.addView(footer);
   root.addView(panel,new FrameLayout.LayoutParams(Math.min(dp(340),Math.round(a.getResources().getDisplayMetrics().widthPixels*0.87f)),-1,Gravity.LEFT));
   apply();
  }
@@ -43,7 +43,8 @@ final class BionicPlayerMenu {
   section(AppLanguage.text("GAME", "JOGO"));row("▶",AppLanguage.text("Resume game", "Retomar jogo"),null,this::close);
   items.addView(BionicStartupSettings.toggle(activity));
   row("↻",AppLanguage.text("Restart game", "Reiniciar jogo"),AppLanguage.text("Unsaved progress will be lost", "O progresso não salvo será perdido"),()->new AlertDialog.Builder(activity).setTitle(AppLanguage.text("Restart inFAMOUS?", "Reiniciar inFAMOUS?")).setMessage(AppLanguage.text("Unsaved progress will be lost.", "O progresso não salvo será perdido.")).setNegativeButton(AppLanguage.text("Cancel", "Cancelar"),null).setPositiveButton(AppLanguage.text("Restart", "Reiniciar"),(d,w)->{close();restart.run();}).show());
-  section(AppLanguage.text("GRAPHICS", "GRÁFICOS"));row("◷",AppLanguage.text("FPS and synchronization", "FPS e sincronização"),BionicPerformanceSettings.summary(activity),()->BionicPerformanceSettings.show(activity,this::contents));row("☷",AppLanguage.text("Patches", "Correções"),AppLanguage.text("Applied on next game start", "Aplicados no próximo início"),()->BionicVideoSettings.show(activity));
+  row("✉",AppLanguage.text("Send log","Enviar log"),AppLanguage.text("Saves this session's log to Download/Shigeko/logs and opens Share","Salva o log desta sessão em Download/Shigeko/logs e abre Compartilhar"),()->BionicLogShare.share(activity));
+  section(AppLanguage.text("GRAPHICS", "GRÁFICOS"));row("◷",AppLanguage.text("Performance", "Desempenho"),BionicPerformanceSettings.summary(activity),()->BionicPerformanceSettings.show(activity,this::contents));row("▦",AppLanguage.text("Graphics quality (next start)","Qualidade gráfica (próximo início)"),BionicGraphicsSettings.summary(activity),()->BionicGraphicsSettings.show(activity,this::contents));row("☷",AppLanguage.text("Patches", "Correções"),AppLanguage.text("Applied on next game start", "Aplicados no próximo início"),()->BionicVideoSettings.show(activity));
   int m=activity.getSharedPreferences("iss",0).getInt("fg_multiplier",0);
   row("◉",AppLanguage.text("Frame generation (BloodFrame)", "Geração de quadros (BloodFrame)"),m>=2?m+"×":AppLanguage.text("Off", "Desligado"),()->FramegenSettings.show(activity,()->{apply();contents();}));
   HudConfig config=HudConfig.load(hudFile);row("☷","HUD — FPS / GPU / CPU",config.enabled?AppLanguage.text("On", "Ligado"):AppLanguage.text("Off", "Desligado"),()->HudControls.show(activity,hudFile,()->{apply();contents();}));

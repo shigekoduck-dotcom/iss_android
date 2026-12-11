@@ -1,3 +1,4 @@
+#include "tlg_perf_trace.h"
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -58,6 +59,16 @@
 #else
 #include "common/spin_lock.h"
 #endif
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+// tlg: the eboot image, set by the loader (tlggpu_set_guest_image, gpu/shim/tlggpu.cpp).
+namespace TlgGuestImage {
+extern std::atomic<uintptr_t> base;
+extern std::atomic<uint64_t> size;
+} // namespace TlgGuestImage
 
 namespace VideoCore {
 
@@ -72,7 +83,19 @@ struct PageManager::Impl {
     static constexpr size_t NUM_ADDRESS_LOCKS = NUM_ADDRESS_PAGES / PAGES_PER_LOCK;
     inline static Vulkan::Rasterizer* rasterizer;
 
-    Impl() = default;
+    Impl() {
+#if defined(__linux__) && defined(MADV_FREE)
+        // tlg: cached_pages is one zero counter pair per 4 KiB of the 40-bit address space (512
+        // MiB) and is value-initialized, which commits all of it. Hand the untouched part back to
+        // the kernel: MADV_FREE only drops the pages under memory pressure, and a page dropped
+        // that way faults back in zeroed, which is exactly what the counters hold (they are all
+        // zero and any page written afterwards is never dropped). The locks cannot be freed this
+        // way (their mutexes are initialized to non-zero bytes).
+        const VAddr base = reinterpret_cast<VAddr>(cached_pages.data());
+        const VAddr first = Common::AlignUp(base, PM_PAGE_SIZE);
+        ::madvise(reinterpret_cast<void*>(first), sizeof(cached_pages) - (first - base), MADV_FREE);
+#endif
+    }
     virtual ~Impl() = default;
 
     virtual void OnMap(VAddr address, size_t size) {
@@ -164,15 +187,68 @@ struct PageManager::Impl {
 
     static bool GuestFaultSignalHandler(void* context, void* fault_address) {
         const auto start = std::chrono::steady_clock::now();
+        const bool write = Common::IsWriteError(context);
+        const auto rip = TlgPerf::Enabled() ? reinterpret_cast<std::uintptr_t>(Common::GetRip(context)) : 0;
+        const auto site = rip >= 0x800000000ULL && rip < 0x810000000ULL ? rip - 0x800000000ULL : 0;
+        TlgPerf::Span perf_fault{TlgPerf::Kind::FaultBegin, TlgPerf::Kind::FaultEnd, site, write};
         const auto addr = reinterpret_cast<VAddr>(fault_address);
+        if (perf_fault.Id()) {
+            TlgPerf::Event e;e.kind=TlgPerf::Kind::FaultContext;e.operation=perf_fault.Id();
+            e.object=TlgPerf::Hash(addr);e.a=site;e.b=write;
+            TlgPerf::Emit(e);
+        }
+        // Android: a store the native CPU path completes itself advances the PC; only profile
+        // faults that return to the same instruction.
         const auto original_pc = Common::GetRip(context);
         const bool handled = HandleGuestFault(context, addr);
         if (handled && Common::GetRip(context) == original_pc) {
-            ProfileFault(context, addr, Common::IsWriteError(context),
+            ProfileFault(context, addr, write,
                          static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                              std::chrono::steady_clock::now() - start).count()));
         }
         return handled;
+    }
+
+    // tlg: per-instruction fault policies. TLG_LAGGED_READS / TLG_NOWAIT_WRITES=<offset>[,...]:
+    // guest instructions (offsets in the eboot image, hex) whose read faults take GPU data one
+    // frame old instead of waiting for the GPU (inFAMOUS: the auto exposure sum of the luminance
+    // tiles; BufferCache::LaggedRead), and whose write faults take the page over without reading
+    // the GPU data back (inFAMOUS: the per-object matrices; BufferCache::NoWaitWrite).
+    static std::vector<u64> ParseSites(const char* name, const char* what) {
+        std::vector<u64> list;
+        const char* e = std::getenv(name);
+        for (const char* p = e; p && *p;) {
+            char* end = nullptr;
+            const u64 offset = std::strtoull(p, &end, 16);
+            if (end == p) {
+                break;
+            }
+            list.push_back(offset);
+            p = *end ? end + 1 : end;
+        }
+        if (!list.empty()) {
+            std::printf("%s: %zu guest instruction(s)\n", what, list.size());
+        }
+        return list;
+    }
+    static bool MatchSite(void* context, const std::vector<u64>& sites) {
+        if (sites.empty()) {
+            return false;
+        }
+        const uintptr_t base = TlgGuestImage::base.load(std::memory_order_relaxed);
+        const u64 rip = reinterpret_cast<u64>(Common::GetRip(context)) - base;
+        return base && rip < TlgGuestImage::size.load(std::memory_order_relaxed) &&
+               std::find(sites.begin(), sites.end(), rip) != sites.end();
+    }
+    static bool IsLaggedReadSite(void* context) {
+        static const std::vector<u64> sites =
+            ParseSites("TLG_LAGGED_READS", "Lagged reads (GPU data without waiting)");
+        return MatchSite(context, sites);
+    }
+    static bool IsNoWaitWriteSite(void* context) {
+        static const std::vector<u64> sites =
+            ParseSites("TLG_NOWAIT_WRITES", "No-wait writes (pages taken over without readback)");
+        return MatchSite(context, sites);
     }
 
     static bool HandleGuestFault(void* context, VAddr addr) {
@@ -182,6 +258,7 @@ struct PageManager::Impl {
             TlgStats::gpu_signal_faults.fetch_add(1, std::memory_order_relaxed);
         }
         if (Common::IsWriteError(context)) {
+            TlgStats::write_faults.fetch_add(1, std::memory_order_relaxed);
             TlgStats::Timer timer{TlgStats::t_write_faults};
 #if defined(__ANDROID__) && defined(ISS_ANDROID_BIONIC) && defined(ARCH_ARM64)
             static const bool stores = [] {
@@ -197,11 +274,13 @@ struct PageManager::Impl {
                         return tlggpu_cpu_store(reinterpret_cast<void*>(at), bytes, size);
                     }, nullptr)) return true;
 #endif
-            return rasterizer->OnWriteFault(addr, is_gpu_thread);
+            const bool nowait = !is_gpu_thread && IsNoWaitWriteSite(context);
+            return rasterizer->OnWriteFault(addr, is_gpu_thread, nowait);
         } else {
             TlgStats::read_faults.fetch_add(1, std::memory_order_relaxed);
             TlgStats::Timer timer{TlgStats::t_read_faults};
-            return rasterizer->ReadMemory(addr, 8, is_gpu_thread);
+            const bool lagged = !is_gpu_thread && IsLaggedReadSite(context);
+            return rasterizer->ReadMemory(addr, 8, is_gpu_thread, lagged);
         }
         return false;
     }

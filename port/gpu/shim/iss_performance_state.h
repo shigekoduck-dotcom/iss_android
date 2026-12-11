@@ -15,7 +15,7 @@ inline bool Read(const char* path, State& state) {
         else if(std::sscanf(line,"complete=%d",&value)==1)complete=value;
     }
     const bool ok=!std::ferror(f);std::fclose(f);
-    if(!ok || complete!=1 || (fps!=30&&fps!=60&&fps!=120&&fps!=240) || (vsync!=0&&vsync!=1))return false;
+    if(!ok || complete!=1 || (fps!=30&&fps!=40&&fps!=45&&fps!=60&&fps!=120&&fps!=240) || (vsync!=0&&vsync!=1))return false;
     if(quality!=0 && quality!=1)return false;
     state={fps,vsync!=0,quality!=0};return true;
 }

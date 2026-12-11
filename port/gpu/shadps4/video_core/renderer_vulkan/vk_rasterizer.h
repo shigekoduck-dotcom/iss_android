@@ -152,9 +152,24 @@ public:
     [[nodiscard]] bool DrawPipeReached(u64 position) const {
         return !draw_pipe || draw_pipe->Reached(position);
     }
+    /// tlg: statistics only (TLG_DCB_STATS): cycles one step of an ACB packet took on stage A.
+    void AddComputeStep(u32 slot, u64 cycles) {
+        if (draw_pipe && slot < DrawPipe::NumReasons) {
+            draw_pipe->compute_cycles[slot] += cycles;
+            ++draw_pipe->compute_packets[slot];
+        }
+    }
     /// Stage A: no draws waiting for the recording thread.
     [[nodiscard]] bool DrawPipeIdle() const {
         return !draw_pipe || draw_pipe->Idle();
+    }
+    /// tlg: the draw recording thread's CPU clock id (Linux) and thread id (Windows), for the
+    /// frame statistics; -1/0 when the pipe is off or the thread has not started.
+    [[nodiscard]] int DrawPipeCpuClock() const {
+        return draw_pipe ? draw_pipe->cpu_clock.load(std::memory_order_relaxed) : -1;
+    }
+    [[nodiscard]] u32 DrawPipeCpuThreadId() const {
+        return draw_pipe ? draw_pipe->cpu_tid.load(std::memory_order_relaxed) : 0;
     }
     /// Stage A, end of a submission: its prepared draws stay alive until the recording thread
     /// has recorded them (instead of a drain).
@@ -162,6 +177,12 @@ public:
     /// Stage A: guest memory the recording thread will write for work handed to it (storage
     /// buffers, DMA, WriteData, fences); constants overlapping it are bound there, not copied here.
     void NotePendingGpuWrite(VAddr address, u64 size);
+    /// tlg: TLG_UNIFIED_MEMORY: an end-of-pipe fence, written by `write` once the GPU has
+    /// finished the work recorded so far (its writes made visible to the host). False when unified
+    /// memory is off: the caller writes it as before.
+    bool DeferUnifiedFence(Common::UniqueFunction<void>&& write);
+    /// tlg: TLG_UNIFIED_MEMORY: a command processor read of guest memory (WAIT_REG_MEM).
+    void SyncUnifiedRead(VAddr address, u64 size);
     /// Before a guest-visible write: fences deferred earlier are written first.
     void WaitDeferredSignals() {
         scheduler.WaitDeferredSignals();
@@ -173,10 +194,16 @@ public:
     /// The GPU command thread or the draw recording thread (fault handling runs inline there).
     bool IsGpuSideThread() const;
     bool IsGpuSideThreadId(u32 tid) const;
+    /// tlg: TLG_FOREIGN_SERIALIZE=1 sends work a non-GPU-side thread runs on state the draw
+    /// recording thread owns (today: the image part of UnmapMemory) to the GPU command thread,
+    /// in order with the draws handed over before it. Off by default.
+    void RunForeign(std::function<void()> work);
     /// A guest write hit a protected page.
-    bool OnWriteFault(VAddr addr, bool assume_locks);
+    /// tlg: nowait: the fault comes from a TLG_NOWAIT_WRITES instruction (page_manager.cpp).
+    bool OnWriteFault(VAddr addr, bool assume_locks, bool nowait = false);
     void PrepareConditionalRead(VAddr addr);
-    bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false);
+    /// tlg: lagged: the fault comes from a TLG_LAGGED_READS instruction (page_manager.cpp).
+    bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false, bool lagged = false);
     void ProcessDownloadImages();
     bool IsMapped(VAddr addr, u64 size);
     void MapMemory(VAddr addr, u64 size);
@@ -288,6 +315,7 @@ private:
     /// pass anyway (TLG_SUBMIT_DRAWS). On the thread recording draws (stage B or the GPU thread).
     void SubmitIfWorkPiledUp(const RenderState& next_state);
     u64 work_submits = 0; ///< submissions made by SubmitIfWorkPiledUp
+    u64 idle_submits = 0; ///< tlg: of those, made because the GPU queue ran dry (TLG_SUBMIT_WHEN_IDLE_US)
     /// tlg: TLG_FRAME_RECORD_TRIGGER: inputs of the draw or dispatch being recorded
     /// (vk_frame_record.h). `state`: the draw's render state, null for dispatches.
     void RecordFrameInputs(const Pipeline* pipeline, const PreparedDraw* prepared,

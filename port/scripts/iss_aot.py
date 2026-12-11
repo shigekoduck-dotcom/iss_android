@@ -45,14 +45,20 @@ def verify_hook_sites(library, catalog):
     raise ValueError('AOT library lacks the required compiled camera and AA hooks')
 
 
-def compile_image(game, work, compiler, jobs, bundle, extra_entries=None, hooks=None):
+# Code generation: Erick's proven settings, or Shigeko's stronger ones (LLVM -O2, ARMv8.4 host
+# features: every Snapdragon 8 Gen 1 and newer, including the 8 Elite).
+STANDARD = ['--host', 'armv8.2', '-O1']
+OPTIMIZED = ['--host', 'armv8.4', '-O2']
+
+
+def compile_image(game, work, compiler, jobs, bundle, extra_entries=None, hooks=None, codegen=None):
     library = work / 'libIssAot.so'
     stats = work / 'compile.txt'
     command = [str(compiler), '--boot', str(work / 'boot-linked.bin'),
                '--elf', str(work / 'eboot.elf'), '--prx-dir', str(game / 'sce_module'),
                '--so', str(library), '--stats', str(stats), '--target', 'aarch64',
-               '--host', 'armv8.2', '--resume-entries', '--no-callee-saved',
-               '-O1', '--jobs', str(jobs), '--shards', '128', '--no-nice', '--progress']
+               *(codegen or STANDARD), '--resume-entries', '--no-callee-saved',
+               '--jobs', str(jobs), '--shards', '128', '--no-nice', '--progress']
     if extra_entries is not None:
         command.extend(['--extra-entries', str(extra_entries)])
     if hooks is not None:

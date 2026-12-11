@@ -22,6 +22,8 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
  private FrameLayout frame;
  private SurfaceView surface;
  private TextView status;
+ private TextView shaderNote; // "Building shaders…" pill, from the game's own output lines
+ private long shaderNoteSeen;
  private TouchControllerOverlay controller;
  private BionicPlayerMenu menu;
  private boolean restarting,edgeGesture,swipeConsumed;
@@ -50,18 +52,35 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   try{FramegenSettings.write(this);BionicPerformanceSettings.write(this);}catch(IOException e){record(e.toString());}
   new File(base,"framegen.stats").delete();
   try(FileOutputStream out=new FileOutputStream(new File(files,"iss.log"),true)){
-   out.write("inFAMOUS Second Son — Daedalus 0.2 · Android Bionic\n".getBytes(StandardCharsets.UTF_8));
+   out.write("inFAMOUS Second Son — Shigeko 0.1 · Android Bionic\n".getBytes(StandardCharsets.UTF_8));
   }catch(Exception ignored){}
   pad=new PadBridge(new File(base,"android-pad.state"));
   audio=new AudioBridge(new File(base,"audio.fifo"));
   frame=new FrameLayout(this);frame.setBackgroundColor(0xff000000);
   surface=new SurfaceView(this);frame.addView(surface);
   updateDisplayRate();
+  // Cooler running: steady sustainable clocks instead of bursts that end in thermal throttling.
+  try{
+   android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+   boolean cool=getSharedPreferences("iss",0).getBoolean("cooler_running",false);
+   if(cool&&pm!=null&&pm.isSustainedPerformanceModeSupported())getWindow().setSustainedPerformanceMode(true);
+  }catch(Exception ignored){}
+  // Heat guard: FPS limit 30 while Android reports severe thermal status, back at light or none.
+  try{
+   android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+   if(pm!=null&&android.os.Build.VERSION.SDK_INT>=29){thermalListener=this::thermalChanged;pm.addThermalStatusListener(thermalListener);}
+  }catch(Exception ignored){}
   controller=new TouchControllerOverlay(this,pad,false);frame.addView(controller);
   status=new TextView(this);status.setText(AppLanguage.text("AOT ready. Waiting for the first frame…","AOT pronto. Aguardando o primeiro quadro…"));
   status.setGravity(Gravity.CENTER);status.setTextColor(0xffe0c891);status.setTextSize(18);
 
   frame.addView(status);
+  shaderNote=new TextView(this);shaderNote.setTextColor(0xfffff1e9);shaderNote.setTextSize(13);
+  shaderNote.setPadding(dp(12),dp(5),dp(12),dp(5));
+  android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setColor(0xc0201014);pill.setCornerRadius(dp(14));shaderNote.setBackground(pill);
+  shaderNote.setVisibility(View.GONE);
+  FrameLayout.LayoutParams noteAt=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);noteAt.topMargin=dp(10);
+  frame.addView(shaderNote,noteAt);
   menu=new BionicPlayerMenu(this,frame,controller,pad,this::restartGame);
   setContentView(frame);
   frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob)->updateVideoSize());
@@ -78,6 +97,18 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   if(frame!=null)frame.post(this::updateVideoSize);
  }
  @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)applyFullscreen();}
+ private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
+ private void thermalChanged(int status){
+  android.content.SharedPreferences p=getSharedPreferences("iss",0);
+  int cap=BionicPerformanceSettings.heatCap;
+  if(status>=android.os.PowerManager.THERMAL_STATUS_SEVERE&&BionicPerformanceSettings.heatGuard(p)&&BionicPerformanceSettings.chosen(p)>30)cap=30;
+  else if(status<=android.os.PowerManager.THERMAL_STATUS_LIGHT)cap=0;
+  if(cap==BionicPerformanceSettings.heatCap)return;
+  BionicPerformanceSettings.heatCap=cap;
+  record(cap>0?"Heat guard: severe heat, FPS limit 30 until the phone cools down":"Heat guard: cooled down, FPS limit "+BionicPerformanceSettings.chosen(p)+" again");
+  try{BionicPerformanceSettings.write(this);}catch(Exception e){record("Heat guard: "+e.getMessage());}
+  updateDisplayRate();
+ }
  void updateDisplayRate(){
   float hz=BionicDisplayRate.apply(this);
   IssPresent.frameRate(hz);
@@ -113,6 +144,12 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   android.content.SharedPreferences prefs=getSharedPreferences("iss",0);
   e.put("ISS_PERFORMANCE_STATE_FILE",base+"/performance.state");
   BionicRendererSettings.environment(prefs,e);
+  BionicPerformanceSettings.environment(prefs,e);
+  BionicGraphicsSettings.environment(prefs,e);
+  // Xbox-style inline button icons: launch.py mounts a private redrawn copy of the language package.
+  boolean xboxIcons="xbox".equals(prefs.getString("button_icons","playstation"));
+  e.put("ISS_BUTTON_ICONS",xboxIcons?"xbox":"playstation");
+  if(xboxIcons)e.put("TLG_GLYPHS","xbox");
   boolean fsr3=prefs.getBoolean("fsr3",false);
   e.put("TLG_UPSCALER",fsr3?"fsr3":"none");
   if(fsr3){
@@ -158,6 +195,7 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
       String line; boolean booting=true;
       while((line=in.readLine())!=null){
        out.write(line);out.newLine();
+       shaderLine(line);
        if(!booting && !in.ready())out.flush();
        if(booting){
         out.flush();
@@ -207,11 +245,40 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   if(destroyed)return;
   float refresh=getWindowManager().getDefaultDisplay().getRefreshRate();
   if(refresh!=lastObservedRefresh){lastObservedRefresh=refresh;record("Display: Android reports "+refresh+" Hz");}
+  IssPresent.framePacing(BionicPerformanceSettings.limit(getSharedPreferences("iss",0)),Math.max(1,Math.round(refresh)));
   showGraffitiGuideIfRequested();
   long n=IssPresent.frames();
   if(!failed&&n>0)status.setVisibility(View.GONE);
   if(n>0&&lastFrames<0){record("Bionic direct AHardwareBuffer frames active");lastFrames=n;}
   main.postDelayed(this::poll,1000);
+ }
+ private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
+ /** Shader progress from the game's output: the pre-start build ("Shader build: d/t"), the
+  *  background load of saved shaders ("Warm-up progress: … done d/t") and new shaders compiled
+  *  while playing ("Shader compile: n pending"). Reader thread; the note hides itself when the
+  *  lines stop. */
+ private void shaderLine(String line){
+  String text=null;boolean done=false;
+  try{
+   if(line.startsWith("Shader build: ")){
+    text=AppLanguage.text("Building shaders ","Compilando shaders ")+line.substring(14).trim()+AppLanguage.text(" · not frozen"," · não travou");
+   }else if(line.startsWith("Warm-up progress: ")){
+    int at=line.indexOf("done ");
+    if(at>=0){int end=line.indexOf(',',at);text=AppLanguage.text("Loading saved shaders ","Carregando shaders salvos ")+line.substring(at+5,end<0?line.length():end).trim();}
+   }else if(line.startsWith("Pipeline warm-up: ")&&!line.contains("loading")){
+    done=true;
+   }else if(line.startsWith("Shader compile: ")){
+    int n=Integer.parseInt(line.substring(16,line.indexOf(' ',16)));
+    if(n>0)text=AppLanguage.text("Building new shaders (","Compilando novos shaders (")+n+")…";else done=true;
+   }else return;
+  }catch(RuntimeException e){return;}
+  final String t=text;final boolean hide=done;
+  main.post(()->{
+   if(destroyed||shaderNote==null)return;
+   if(hide||t==null){shaderNote.setVisibility(View.GONE);return;}
+   shaderNote.setText(t);shaderNote.setVisibility(View.VISIBLE);shaderNoteSeen=android.os.SystemClock.uptimeMillis();
+   main.postDelayed(()->{if(shaderNote!=null&&android.os.SystemClock.uptimeMillis()-shaderNoteSeen>=3900)shaderNote.setVisibility(View.GONE);},4000);
+  });
  }
  private void bootMessage(String message){
   main.post(()->{if(!destroyed&&!failed&&lastFrames<0)status.setText(message);});
@@ -265,6 +332,8 @@ public final class BionicGameActivity extends Activity implements SurfaceHolder.
   }
   if(menu!=null)menu.destroy();
   IssPresent.stop();if(audio!=null)audio.stop();
+  try{if(thermalListener!=null&&android.os.Build.VERSION.SDK_INT>=29)((android.os.PowerManager)getSystemService(POWER_SERVICE)).removeThermalStatusListener(thermalListener);}catch(Exception ignored){}
+  if(BionicPerformanceSettings.heatCap!=0){BionicPerformanceSettings.heatCap=0;try{BionicPerformanceSettings.write(this);}catch(Exception ignored){}}
   worker.shutdown();super.onDestroy();
  }
 }

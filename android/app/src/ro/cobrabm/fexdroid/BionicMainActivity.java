@@ -25,13 +25,13 @@ public final class BionicMainActivity extends Activity {
 
  private LinearLayout pages, navigation; private int selectedPage;
  private Switch directStart;
- @Override public void onCreate(Bundle saved){super.onCreate(saved);
+ @Override public void onCreate(Bundle saved){super.onCreate(saved);if(saved==null)BionicUpdater.check(this,true);
   getWindow().setStatusBarColor(0xff150b0e);getWindow().setNavigationBarColor(0xff150b0e);
   android.widget.FrameLayout root=new android.widget.FrameLayout(this);
   ImageView art=new ImageView(this);art.setImageResource(getResources().getIdentifier("infamous","drawable",getPackageName()));art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setAlpha(.28f);root.addView(art,new android.widget.FrameLayout.LayoutParams(-1,-1));root.setBackgroundColor(0xff12090c);
   LinearLayout chrome=new LinearLayout(this);chrome.setOrientation(1);chrome.setPadding(dp(18),dp(12),dp(18),dp(12));root.addView(chrome,new android.widget.FrameLayout.LayoutParams(-1,-1));
   TextView title=label("inFAMOUS SECOND SON",26,0xfffff1e9);title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);chrome.addView(title);
-  chrome.addView(label("DAEDALUS  ·  0.2  ·  ANDROID BIONIC",12,0xffff642d));
+  chrome.addView(label("SHIGEKO  ·  0.1  ·  ANDROID BIONIC",12,0xffff642d));
   status=label("",13,0xffddc3be);status.setPadding(0,dp(12),0,dp(8));chrome.addView(status);
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);progress.setVisibility(android.view.View.GONE);chrome.addView(progress);
   pages=new LinearLayout(this);pages.setOrientation(1);chrome.addView(pages,new LinearLayout.LayoutParams(-1,0,1));
@@ -58,19 +58,22 @@ public final class BionicMainActivity extends Activity {
   if(page==0){
    LinearLayout game=card(content,AppLanguage.text("GAME", "JOGO"));button(game,AppLanguage.text("▶  Prepare AOT and play", "▶  Preparar AOT e jogar"),this::launch);button(game,AppLanguage.text("Select game folder", "Selecionar pasta do jogo"),this::choose);button(game,AppLanguage.text("Install game from PKG", "Instalar jogo por PKG"),()->installPkg(false));button(game,AppLanguage.text("Install update from PKG", "Instalar atualização por PKG"),()->installPkg(true));
    directStart=BionicStartupSettings.toggle(this);game.addView(directStart);actions.add(directStart);
-   LinearLayout video=card(content,AppLanguage.text("DISPLAY AND PERFORMANCE", "EXIBIÇÃO E DESEMPENHO"));button(video,AppLanguage.text("FPS and VSync · ", "FPS e VSync · ")+BionicPerformanceSettings.summary(this),()->BionicPerformanceSettings.show(this,()->showPage(0)));button(video,AppLanguage.text("Video", "Vídeo"),()->BionicVideoSettings.showVideo(this));
+   LinearLayout video=card(content,AppLanguage.text("DISPLAY AND PERFORMANCE", "EXIBIÇÃO E DESEMPENHO"));button(video,AppLanguage.text("Performance · ", "Desempenho · ")+BionicPerformanceSettings.summary(this),()->BionicPerformanceSettings.show(this,()->showPage(0)));button(video,AppLanguage.text("Video", "Vídeo"),()->BionicVideoSettings.showVideo(this));
    button(video,AppLanguage.text("Readback — smoke and powers", "Readback — fumaça e poderes")+" · "+BionicReadbackSettings.summary(this),()->BionicReadbackSettings.show(this,()->showPage(0)));
+   button(video,AppLanguage.text("Graphics quality · ","Qualidade gráfica · ")+BionicGraphicsSettings.summary(this),()->BionicGraphicsSettings.show(this,()->showPage(0)));
    button(video,AppLanguage.text("Frame generation — Bloodframe", "Geração de quadros — Bloodframe"),()->FramegenSettings.show(this,null));
   }else if(page==1){LinearLayout patches=card(content,AppLanguage.text("PATCHES — inFAMOUS SECOND SON","PATCHES — inFAMOUS SECOND SON"));patches.addView(BionicVideoSettings.content(this,2));
   }else if(page==2){
    LinearLayout language=card(content,AppLanguage.text("LANGUAGE","IDIOMA"));button(language,AppLanguage.summary(this),()->AppLanguage.show(this));language.addView(label(AppLanguage.text("Language changes apply on next game start. Missing game text or audio falls back to English.","O idioma muda no próximo início do jogo. Se faltarem textos ou áudio, será usado inglês."),14,0xffc7aba8));
    LinearLayout driver=card(content,AppLanguage.text("Vulkan driver","Driver Vulkan"));BionicDriverSettings.add(this,driver);
    LinearLayout display=card(content,AppLanguage.text("HUD AND CONTROLS", "HUD E CONTROLES"));File hud=new File(getFilesDir(),"issport/hud.ini");hud.getParentFile().mkdirs();HudConfig.migrateLegacy(this,hud);button(display,"HUD — FPS / GPU / CPU",()->HudControls.show(this,hud,null));button(display,AppLanguage.text("Controls and D-pad swipes", "Controles e swipe pelo D-pad"),()->BionicPlayerMenu.controlSettings(this,null,null));
-   LinearLayout saves=card(content,AppLanguage.text("Saves","Salvamentos"));saves.addView(label(AppLanguage.text("Import or export saves with the game closed.", "Importe ou exporte seus salvamentos com o jogo fechado."),14,0xffc7aba8));button(saves,AppLanguage.text("Export saves (ZIP)", "Exportar salvamentos (ZIP)"),()->chooseSave(false));button(saves,AppLanguage.text("Import saves (ZIP)", "Importar salvamentos (ZIP)"),()->chooseSave(true));
+   final android.content.SharedPreferences iconPrefs=getSharedPreferences("iss",0);button(display,AppLanguage.text("Button icons · ","Ícones dos botões · ")+("xbox".equals(iconPrefs.getString("button_icons","playstation"))?"Xbox":"PlayStation"),()->{iconPrefs.edit().putString("button_icons","xbox".equals(iconPrefs.getString("button_icons","playstation"))?"playstation":"xbox").commit();showPage(2);});
+   LinearLayout saves=card(content,AppLanguage.text("Saves","Salvamentos"));saves.addView(label(AppLanguage.text("Import or export saves with the game closed.", "Importe ou exporte seus salvamentos com o jogo fechado."),14,0xffc7aba8));button(saves,AppLanguage.text("Export saves (ZIP)", "Exportar salvamentos (ZIP)"),()->chooseSave(false));button(saves,AppLanguage.text("Import saves (ZIP)", "Importar salvamentos (ZIP)"),()->chooseSave(true));button(saves,AppLanguage.text("Save backups · ", "Backups de salvamentos · ")+(BionicSaveBackups.auto(getSharedPreferences("iss",0))?AppLanguage.text("automatic","automático"):AppLanguage.text("manual only","só manual")),()->BionicSaveBackups.show(this,()->{setBusy(true);status.setText(AppLanguage.text("Working on save backups…","Processando backups…"));},m->{setBusy(false);status.setText(m);}));
+   LinearLayout updates=card(content,AppLanguage.text("UPDATES","ATUALIZAÇÕES"));button(updates,AppLanguage.text("Check for updates · build ","Procurar atualizações · build ")+BionicUpdater.currentBuild(this),()->BionicUpdater.check(this,false));
    LinearLayout logs=card(content,AppLanguage.text("LOGS","REGISTROS"));button(logs,AppLanguage.text("Export latest log", "Exportar último log"),()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"iss-android.log"),3));
    LinearLayout fg=card(content,"LOSSLESS.DLL · BLOODFRAME");button(fg,AppLanguage.text("Import Lossless.dll", "Importar Lossless.dll"),()->FramegenSettings.chooseDll(this));
   }else{
-   LinearLayout about=card(content,"inFAMOUS SECOND SON — DAEDALUS FORK");about.addView(label(AppLanguage.text("Version","Versão")+" 0.2\n"+AppLanguage.text("Android port with a Bionic runtime.","Port para Android com runtime Bionic.")+"\n\n"+AppLanguage.text("Fork and modifications:","Fork e modificações:")+" erickmendes22\nDaedalus Emulator\n\n"+AppLanguage.text("Base project:","Projeto base:")+" HayatoG/iss_pc\n\n"+"ARM64 AOT · CUSA00004 · TSO off\nModified compiler: ducvd89 · GPL-3.0-or-later\nhttps://github.com/ducvd89/Bloodborne-android-rebuild-tool",17,0xfffff1e9));button(about,"YouTube · @daedalusemulator",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.youtube.com/@daedalusemulator"))));button(about,"GitHub · iss_android",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/erickmendes22/iss_android"))));
+   LinearLayout about=card(content,"inFAMOUS SECOND SON — SHIGEKO FORK");about.addView(label(AppLanguage.text("Version","Versão")+" 0.1\n"+AppLanguage.text("Android port with a Bionic runtime.","Port para Android com runtime Bionic.")+"\n\n"+AppLanguage.text("Fork:","Fork:")+" shigekoduck-dotcom\n"+AppLanguage.text("Based on the Android port by:","Baseado no port Android de:")+" erickmendes22 (Daedalus Emulator)\n\n"+AppLanguage.text("Base project:","Projeto base:")+" HayatoG/iss_pc\n\n"+"ARM64 AOT · CUSA00004 · TSO off\nModified compiler: ducvd89 · GPL-3.0-or-later\nhttps://github.com/ducvd89/Bloodborne-android-rebuild-tool",17,0xfffff1e9));button(about,"YouTube · @daedalusemulator",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.youtube.com/@daedalusemulator"))));button(about,"GitHub · iss_android (Shigeko)",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/shigekoduck-dotcom/iss_android"))));button(about,"GitHub · iss_android (Daedalus)",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/erickmendes22/iss_android"))));
    LinearLayout help=card(content,AppLanguage.text("CONTROLS", "CONTROLES"));help.addView(label(AppLanguage.text("TOUCH: two fingers to move the car.\nD-pad: gradual swipe; hold a direction to continue.\nGraffiti: L3 + R3 enables the virtual sensor; ✕ shakes the can, R2 sprays and the left stick aims.\n\nOpen the game menu from the left edge or with the Back button.", "TOUCH: dois dedos para mover o carro.\nD-pad: deslize gradual; mantenha pressionado para continuar.\nGrafite: L3 + R3 ativa o sensor virtual; ✕ sacode a lata, R2 pinta e o analógico esquerdo mira.\n\nAbra o menu do jogo pela borda esquerda ou pelo botão Voltar."),16,0xffddc3be));
   }
  }
@@ -124,6 +127,8 @@ public final class BionicMainActivity extends Activity {
   new Thread(()->{
    try {
     try(BionicSession.Guard guard=BionicSession.acquire(getFilesDir())){
+     String backupLog=BionicSaveBackups.beforeLaunch(this);
+     if(backupLog!=null)android.util.Log.i("Shigeko",backupLog);
      BionicRuntimeInstaller.install(this);
      BionicAotPreparation.run(this,path,patches,token,(message,percent)->runOnUiThread(()->{
       if(isDestroyed()||isFinishing())return;
@@ -170,6 +175,7 @@ public final class BionicMainActivity extends Activity {
      String title=BionicSaveArchive.readTitle(new File(getSharedPreferences("iss",0).getString("game_dir","")));
      try(InputStream in=getContentResolver().openInputStream(uri)){
       if(in==null)throw new IOException(AppLanguage.text("Could not open the ZIP.", "Não foi possível abrir o ZIP."));
+      BionicSaveBackups.backup(this,"auto-before-import");
       int slots=BionicSaveArchive.importSaves(saves(),in,title);message=slots+(slots==1?AppLanguage.text(" save slot imported for "," salvamento importado para "):AppLanguage.text(" save slots imported for "," salvamentos importados para "))+title+".";
      }
     }else try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
