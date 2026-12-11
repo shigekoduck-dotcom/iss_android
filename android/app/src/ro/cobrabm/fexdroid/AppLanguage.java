@@ -17,7 +17,7 @@ final class AppLanguage {
   return "en";
  }
  static Context attach(Context base){
-  String choice=base.getSharedPreferences("iss",0).getString("app_language","auto");
+  String choice=base.getSharedPreferences("iss",0).getString("app_language","en");
   Locale system=Resources.getSystem().getConfiguration().getLocales().get(0);
   selected=resolve(choice,system);
   // Preserve regional variants which the game exposes as separate language IDs.
@@ -37,12 +37,12 @@ final class AppLanguage {
   return LanguageCatalog.text(selected,english);
  }
  static String summary(Context a){
-  String choice=a.getSharedPreferences("iss",0).getString("app_language","auto");
+  String choice=a.getSharedPreferences("iss",0).getString("app_language","en");
   int index=0;for(int i=0;i<CODES.length;i++)if(CODES[i].equals(choice))index=i;
   return text("Language","Idioma")+" · "+(index==0?text("Automatic","Automático")+" ("+LABELS[java.util.Arrays.asList(CODES).indexOf(selected)]+")":LABELS[index]);
  }
  static void show(Activity a){
-  String choice=a.getSharedPreferences("iss",0).getString("app_language","auto");
+  String choice=a.getSharedPreferences("iss",0).getString("app_language","en");
   int found=java.util.Arrays.asList(CODES).indexOf(choice);final int current=Math.max(0,found);
   String[] labels=LABELS.clone();labels[0]=text("Automatic","Automático");
   new AlertDialog.Builder(a).setTitle(text("Language","Idioma"))

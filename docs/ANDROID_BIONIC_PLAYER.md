@@ -59,7 +59,7 @@ move/resize the swipepad and the mode selector; the layout is saved.
 
 ## Language, FPS and drivers
 
-The app follows the phone language (English fallback); you can choose another in Settings → Language.
+The app and game are in English by default; you can choose another language, or Automatic (follow the phone), in Settings → Language.
 The video options offer 30/40/45/60/120/240 FPS targets and VSync. Targets above 60
 need a compatible display/driver and enough performance for the scene.
 

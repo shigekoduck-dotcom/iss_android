@@ -51,7 +51,7 @@ Backups in `Download/Shigeko` stay on your phone if you uninstall the app.
 | Display and performance | Frame-rate targets (30, 40, 45, 60, 120, 240), VSync, video and FSR options, graphics quality, and the Performance options (RAM saver, Fast cores, Cooler running, shader prebuild, Optimized CPU code and more). Each option explains what it does. |
 | Patches | Resolution (original, 720p, 900p) and turning off motion blur, depth of field, depth blur or shadows. |
 | Vulkan driver | Bundled Turnip drivers, the system driver, or a driver ZIP you import. |
-| Language, HUD and controls | App and game language, the performance HUD, and touch or controller layouts. |
+| Language, HUD and controls | App and game language (English by default), the performance HUD, and touch or controller layouts. |
 | Saves, Updates, Logs | Save import/export and backups, update checks, log export. |
 
 Bloodframe frame generation needs a `Lossless.dll` that you supply yourself. It is not included.
